@@ -20,6 +20,10 @@ import {
   CmsApiError,
   CmsNotConfiguredError,
 } from '@lionrockjs/worker-cms-plugin';
+import {
+  withCredits,
+  type CmsCreditMethods,
+} from '@lionrockjs/worker-cms-plugin-decorator-credits';
 
 /** Manifest id — must equal MANIFEST.id and the CMS-registered plugin id. */
 export const PLUGIN_ID = 'checkin';
@@ -38,6 +42,11 @@ export {
 };
 
 export class CmsClient extends BaseCmsClient {
+  declare credits: CmsCreditMethods['credits'];
+  declare creditQuote: CmsCreditMethods['creditQuote'];
+  declare chargeCredits: CmsCreditMethods['chargeCredits'];
+  declare reportCreditUsage: CmsCreditMethods['reportCreditUsage'];
+
   private readonly cmsUrl: string;
   private readonly pluginSecret: string;
 
@@ -45,6 +54,7 @@ export class CmsClient extends BaseCmsClient {
     super({ cmsUrl: env.CMS_URL, pluginSecret: env.PLUGIN_SECRET, pluginId: PLUGIN_ID, fetcher: (input, init) => globalThis.fetch(input, init) });
     this.cmsUrl = String(env.CMS_URL ?? '').replace(/\/+$/, '');
     this.pluginSecret = String(env.PLUGIN_SECRET ?? '');
+    return withCredits(this);
   }
 
   async listByPointerValues(
