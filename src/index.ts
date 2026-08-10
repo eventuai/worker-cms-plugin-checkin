@@ -10,7 +10,15 @@
 // guest-facing direct QR check-in link (/checkin/*) on its own domain.
 // ============================================================
 
-import { adminView, redirect, requireTenant, serveViewAsset, tenantClientEnv } from '@lionrockjs/worker-cms-plugin';
+import {
+  adminView,
+  handleTenantEnroll,
+  handleTenantRevoke,
+  redirect,
+  requireTenant,
+  serveViewAsset,
+  tenantClientEnv,
+} from '@lionrockjs/worker-cms-plugin';
 import { CmsApiError, CmsClient, CmsNotConfiguredError } from './cms';
 import { handleCheckinAdmin } from './admin';
 import { handlePublicCheckin, type PublicEnv } from './public';
@@ -28,6 +36,13 @@ export default {
   async fetch(request: Request, baseEnv: PluginEnv): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (path === '/__plugin/tenants/enroll') {
+      return handleTenantEnroll(request, baseEnv, { pluginId: MANIFEST.id });
+    }
+    if (path === '/__plugin/tenants/revoke') {
+      return handleTenantRevoke(request, baseEnv);
+    }
 
     // Host admin calls resolve their tenant (x-cms-tenant + x-plugin-secret
     // verified against the same registry row); handlers below then run with a

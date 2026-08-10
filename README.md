@@ -31,6 +31,16 @@ wrangler secret put EVENTS_PLUGIN_SECRET  # copy of cms-plugin-events' PLUGIN_SE
 
 `CMS_URL` and `PUBLIC_BASE_URL` are set as vars in `wrangler.toml` (the latter is this Worker's own public origin, used to build absolute kiosk links from the CMS-hosted admin dashboard).
 
+## CMS registration
+
+Deploy the Worker, then register its HTTPS URL under **Admin → Plugins → Register
+plugin**. The manifest is `trusted-ui` and `autoTenant`; the CMS Connect action
+enrolls this Worker through `/__plugin/tenants/enroll` and stores the dedicated
+per-CMS secret in the `TENANTS` KV namespace. Keep `TENANTS` bound in deployed
+config. `CMS_URL` + `PLUGIN_SECRET` remain supported as the single-tenant
+development fallback. Approve the manifest's declared admin assets and page-type
+read/write scopes in the plugin settings.
+
 ## Development
 
 ```

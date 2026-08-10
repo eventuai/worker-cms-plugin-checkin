@@ -21,7 +21,7 @@ function views(): Fetcher {
       const url = typeof input === 'string' ? new URL(input) : input instanceof URL ? input : new URL(input.url);
       try {
         if (url.pathname === '/snippets/color-tag-picker.liquid') {
-          return new Response(await readFile('/Users/colin/Documents/code/workers/cms/views/snippets/color-tag-picker.liquid', 'utf8'));
+          return new Response(await readFile('/Users/colin/Documents/code/workers/cms/src/core/views/snippets/color-tag-picker.liquid', 'utf8'));
         }
         return new Response(await readFile(fileURLToPath(new URL(`../views${url.pathname}`, import.meta.url).href), 'utf8'));
       } catch {
