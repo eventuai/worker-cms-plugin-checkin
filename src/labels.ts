@@ -7,7 +7,7 @@
 // crypto.ts).
 
 import { compareByWeightThenName } from '@lionrockjs/worker-cms-plugin';
-import { attr, localized, type CmsClient, type CmsPage } from './cms';
+import { attr, listAllPages, localized, type CmsClient, type CmsPage } from './cms';
 import { compactCheckinCode } from './qr-links';
 
 export interface LabelFrame {
@@ -19,7 +19,7 @@ export interface LabelFrame {
 
 /** Lists the published label templates configured in the Events admin. */
 export async function eventLabels(cms: CmsClient, eventId: number): Promise<CmsPage[]> {
-  const { pages } = await cms.listWithLiveStatus('label', { parentId: eventId, limit: 500 });
+  const pages = await listAllPages((offset) => cms.listWithLiveStatus('label', { parentId: eventId, limit: 500, offset }));
   // Match the Events admin's label sequence so kiosk previews and the badge
   // endpoint use the same order as /events/:eventId/labels.
   return pages.filter((label) => label.isPublished === true).sort(compareByWeightThenName);

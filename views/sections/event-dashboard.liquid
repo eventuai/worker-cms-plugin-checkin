@@ -8,6 +8,7 @@
     <span class="hidden lg:inline">{{ "checkin.views.event_dashboard.view_all_guests" | t }}</span>
   </a>
 </div>
+{% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
 
 <!-- Quick navigation -->
 <div class="flex gap-2">
@@ -26,21 +27,21 @@
 </div>
 
 <!-- Search all guests on this event -->
-<form method="get" action="{{ searchHref }}" class="flex gap-2 py-4 sticky top-0 z-10 bg-gray-50 drop-shadow-lg">
-  <input type="text" name="q" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.event_dashboard.search_all_guests" | t }}">
+<form data-reader-form method="get" action="{{ searchHref }}" class="flex gap-2 py-4 sticky top-0 z-10 bg-gray-50 drop-shadow-lg">
+  <input type="text" name="q" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.event_dashboard.search_all_guests" | t }}" data-reader-input>
   <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer whitespace-nowrap">{{ "checkin.common.search" | t }}</button>
 </form>
 
 {% if hasCustomFields %}
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-4">
   <h2 class="text-lg font-bold text-gray-900 mb-3">{{ "checkin.views.event_dashboard.search_by_custom_field" | t }}</h2>
-  <form method="get" action="{{ searchHref }}" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+  <form data-reader-form method="get" action="{{ searchHref }}" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
     <select name="field" data-custom-field-select data-storage-key="checkin:event-dashboard:custom-field:{{ eventId }}" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
       {% for field in customFields %}
         <option value="{{ field.value }}">{{ field.label }}</option>
       {% endfor %}
     </select>
-    <input type="text" name="q" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.event_dashboard.value_to_search" | t }}">
+    <input type="text" name="q" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.event_dashboard.value_to_search" | t }}" data-reader-input>
     <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.common.search" | t }}</button>
   </form>
 </div>
@@ -53,7 +54,7 @@
       {% for list in lists %}
         <tr>
           <td class="px-6 py-3 text-sm text-gray-700"><a class="font-medium text-indigo-600 hover:text-indigo-800" href="{{ list.detailHref }}">{{ list.name }}</a>{% unless list.allowCheckin %} <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">{{ "checkin.common.disabled" | t }}</span>{% endunless %}</td>
-          <td class="px-6 py-3 text-sm text-gray-700">{{ list.checkedIn }} / {{ list.total }} <span class="text-gray-400">({{ list.checkedInHeadcount }} / {{ list.totalHeadcount }} {{ "checkin.common.guests" | t }})</span></td>
+          <td class="px-6 py-3 text-sm text-gray-700">{{ list.checkedIn }} / {{ list.total }} <span class="text-gray-400">({{ list.checkedInHeadcount }} / {{ list.totalHeadcount }} {{ "checkin.views.attendance.admissions" | t }})</span></td>
         </tr>
       {% else %}
         <tr><td colspan="2" class="px-6 py-10 text-center text-sm text-gray-400">{{ "checkin.views.event_dashboard.no_guest_lists" | t }}</td></tr>
@@ -69,12 +70,12 @@
     <div>
       <div class="text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.all_guests" | t }}</div>
       <div class="text-2xl font-bold text-gray-900">{{ summary.guestCount }}</div>
-      <div class="text-xs text-gray-400 mt-1">{{ summary.guestTotal }} {{ "checkin.views.event_dashboard.including_plus_guests" | t }}</div>
+      <div class="text-xs text-gray-400 mt-1">{{ summary.guestTotal }} {{ "checkin.views.attendance.admission_capacity" | t }}</div>
     </div>
     <div>
       <div class="text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.checked_in" | t }}</div>
       <div class="text-2xl font-bold text-green-800">{{ summary.checkedInCount }}</div>
-      <div class="text-xs text-gray-400 mt-1">{{ summary.checkedInTotal }} {{ "checkin.views.event_dashboard.including_plus_guests" | t }}</div>
+      <div class="text-xs text-gray-400 mt-1">{{ summary.checkedInTotal }} {{ "checkin.views.attendance.admissions" | t }}</div>
     </div>
     <div>
       <div class="text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.views.event_dashboard.rate" | t }}</div>
@@ -83,6 +84,8 @@
     </div>
   </div>
 </div>
+
+{% render 'sections/attendance-summary', attendance: attendance, sessions: sessions %}
 
 {% if canCheckIn %}
 <!-- Check in an unlisted (walk-in) guest -->
@@ -101,6 +104,8 @@
     <form method="post" action="{{ walkinHref }}" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <input type="text" name="name" required autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.full_name_required" | t }}">
       <input type="text" name="organization" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.organization" | t }}">
+      <input type="text" name="job_title" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.job_title" | t }}" aria-label="{{ "checkin.common.job_title" | t }}">
+      <input type="tel" name="phone" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.phone" | t }}" aria-label="{{ "checkin.common.phone" | t }}">
       <input type="email" name="email" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.email" | t }}">
       <input type="number" name="plus_guests" min="0" value="0" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.plus_guests" | t }}">
       <input type="hidden" name="checkin" value="1">
@@ -113,3 +118,5 @@
 {% if hasCustomFields or canCheckIn %}
 <script src="/admin/plugins/checkin/assets/js/event-dashboard.js"></script>
 {% endif %}
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

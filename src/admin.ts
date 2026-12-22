@@ -1,13 +1,11 @@
-// CMS-session-gated admin surface: /__plugin/admin/checkin/*. Staff with a
-// full CMS login manage check-in from here; the passcode-lite kiosk (public.ts)
-// is the door-side surface that doesn't need one.
+// CMS-session-gated staff dashboard and kiosk.
 
 import { adminView, compareByWeightThenName, notFoundView, redirect, type CmsPage } from '@lionrockjs/worker-cms-plugin';
-import { attr, checkins, CmsClient, computeGuestListSummary, emptyGuestListSummary, isAdhocGuestList, listByEvent, pointer, PLUGIN_ID } from './cms';
+import { attr, checkins, CmsClient, computeGuestListSummary, isHiddenGuest, listAllPages, isAdhocGuestList, listByEvent, pointer, PLUGIN_ID } from './cms';
 import {
   checkinSessions,
   createWalkInGuest,
-  findGuestByCode,
+  guestsMatchingCode,
   formatMainMessage,
   formatPlusMessage,
   formatSessionMessage,
@@ -18,6 +16,7 @@ import {
   recordCheckin,
   recordAllPlusGuestCheckins,
   saveRfid,
+  RfidConflictError,
   searchGuests,
   sessionCheckinCount,
   undoCheckin,
@@ -73,7 +72,7 @@ export async function handleCheckinAdmin(
     const sub = segments[2];
 
     if (sub === 'guests' && segments[3] === 'search') {
-      return guestSearch(cms, views, listId, url, jsonOnly);
+      return guestSearch(cms, views, listId, url, jsonOnly, eventsPluginSecret);
     }
     if (sub === 'guests' && segments[4] === 'checkin' && request.method === 'POST') {
       if (!access.canCheckIn) return new Response('Forbidden', { status: 403 });
@@ -89,7 +88,7 @@ export async function handleCheckinAdmin(
 }
 
 async function dashboard(cms: CmsClient, views: Fetcher, jsonOnly: boolean): Promise<Response> {
-  const { pages: events } = await cms.list('event', { limit: 500 });
+  const events = await listAllPages((offset) => cms.list('event', { limit: 500, offset }));
   const activeEvents = events.filter((event) => isActiveEvent(event));
   if (activeEvents.length === 1) return redirect(`${ADMIN_BASE}/events/${activeEvents[0].id}`);
   return adminView(views, 'Check-in', 'dashboard', {
@@ -139,12 +138,11 @@ async function eventDashboard(cms: CmsClient, views: Fetcher, eventId: number, j
 
   // Match cms-plugin-events' admin-controlled list order exactly.
   const lists = (await listByEvent(cms, 'mail_list', eventId)).sort(compareByWeightThenName);
-  const listSummaries = await Promise.all(
-    lists.map(async (list) => {
-      const { pages: guests } = await cms.list('guest', { pointer: { key: 'mail_list', value: list.id }, limit: 500 });
-      return { list, guests, summary: computeGuestListSummary(guests) };
-    }),
-  );
+  const eventGuests = await guestsInLists(cms, lists);
+  const listSummaries = lists.map((list) => {
+    const guests = eventGuests.filter((guest) => guestListId(guest) === list.id);
+    return { list, guests, summary: computeGuestListSummary(guests) };
+  });
 
   const activity = listSummaries
     .flatMap(({ list, guests }) => guests.flatMap((guest) => checkins(guest.lect).map((entry) => ({
@@ -157,14 +155,8 @@ async function eventDashboard(cms: CmsClient, views: Fetcher, eventId: number, j
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 20);
 
-  // Whole-event totals (the "Event Summary" card), aggregated from the
-  // per-list tallies computeGuestListSummary already produced.
-  const summary = listSummaries.reduce((acc, { summary: s }) => ({
-    guest_count: acc.guest_count + s.guest_count,
-    guest_total: acc.guest_total + s.guest_total,
-    checked_in_count: acc.checked_in_count + s.checked_in_count,
-    checked_in_total: acc.checked_in_total + s.checked_in_total,
-  }), emptyGuestListSummary());
+  // Use the same aggregation for event and list statistics.
+  const summary = computeGuestListSummary(eventGuests);
   const checkedInPercent = summary.guest_count > 0 ? Math.round((summary.checked_in_count / summary.guest_count) * 100) : 0;
 
   const kioskBase = `${ADMIN_BASE}/kiosk/${event.id}`;
@@ -196,7 +188,8 @@ async function eventDashboard(cms: CmsClient, views: Fetcher, eventId: number, j
       checkedInTotal: summary.checked_in_total,
       checkedInPercent,
     },
-    sessions: checkinSessions(event),
+    attendance: summary,
+    sessions: checkinSessions(event).map((session) => ({ ...session, ...summary.sessions[session.id] })),
     lists: listSummaries.map(({ list, summary: s }) => ({
       id: list.id,
       name: list.name,
@@ -209,6 +202,7 @@ async function eventDashboard(cms: CmsClient, views: Fetcher, eventId: number, j
       totalHeadcount: s.guest_total,
     })),
     activity,
+    guestsHidden: eventGuests.some(isHiddenGuest),
   }, jsonOnly);
 }
 
@@ -223,10 +217,8 @@ async function eventAllGuests(cms: CmsClient, views: Fetcher, eventId: number, u
   const selectedCustomField = customFields.find((field) => field.key === requestedField || field.legacyKey === requestedField) ?? null;
   const detailHref = `${ADMIN_BASE}/events/${event.id}/all-guests`;
   const returnTo = selectedCustomField ? `${detailHref}?cf=${encodeURIComponent(selectedCustomField.key)}` : detailHref;
-  const listGuests = await Promise.all(lists.map(async (list) => ({
-    list,
-    pages: (await cms.list('guest', { pointer: { key: 'mail_list', value: list.id }, limit: 500 })).pages,
-  })));
+  const eventGuests = await guestsInLists(cms, lists);
+  const listGuests = lists.map((list) => ({ list, pages: eventGuests.filter((guest) => guestListId(guest) === list.id) }));
   const guests = listGuests
     .flatMap(({ list, pages }) => pages.map((guest) => ({
       id: guest.id,
@@ -271,6 +263,7 @@ async function eventAllGuests(cms: CmsClient, views: Fetcher, eventId: number, u
     initialCount: initialGuests.length,
     guests: initialGuests,
     hasGuests: guests.length > 0,
+    guestsHidden: eventGuests.some(isHiddenGuest),
     asyncGuests: deferredGuests.length > 0,
     deferredGuestCount: deferredGuests.length,
     deferredGuestsJson: scriptSafeJson(deferredGuests),
@@ -301,7 +294,7 @@ async function guestListDetails(cms: CmsClient, views: Fetcher, eventId: number,
   const customFields = eventCustomFields(event, [list]);
   const requestedField = url.searchParams.get('cf')?.trim() ?? '';
   const selectedCustomField = customFields.find((field) => field.key === requestedField || field.legacyKey === requestedField) ?? null;
-  const { pages } = await cms.list('guest', { pointer: { key: 'mail_list', value: list.id }, limit: 500 });
+  const pages = await listAllPages((offset) => cms.list('guest', { pointer: { key: 'mail_list', value: list.id }, limit: 500, offset }));
   const guests = pages
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((guest) => ({
@@ -324,11 +317,15 @@ async function guestListDetails(cms: CmsClient, views: Fetcher, eventId: number,
       guestHref: `${KIOSK_BASE}/${event.id}/guests/${guest.id}?return_to=${encodeURIComponent(detailHref)}`,
     }));
 
+  const attendance = computeGuestListSummary(pages);
   return adminView(views, `${list.name} — ${event.name}`, 'guest-list-details', {
     eventName: event.name,
     listName: list.name,
     backHref: `${ADMIN_BASE}/events/${event.id}`,
     detailHref,
+    readerSearchHref: `${ADMIN_BASE}/rsvp/${list.id}/guests/search`,
+    attendance,
+    sessions: checkinSessions(event).map((session) => ({ ...session, ...attendance.sessions[session.id] })),
     scanHref: `${KIOSK_BASE}/${event.id}/scan`,
     settingsHref: `${KIOSK_BASE}/${event.id}/settings`,
     statuses: GUEST_STATUSES,
@@ -338,14 +335,21 @@ async function guestListDetails(cms: CmsClient, views: Fetcher, eventId: number,
     selectedCustomFieldKey: selectedCustomField?.key ?? '',
     guests,
     hasGuests: guests.length > 0,
+    guestsHidden: pages.some(isHiddenGuest),
   }, jsonOnly);
 }
 
-async function guestSearch(cms: CmsClient, views: Fetcher, listId: number, url: URL, jsonOnly: boolean): Promise<Response> {
+async function guestSearch(cms: CmsClient, views: Fetcher, listId: number, url: URL, jsonOnly: boolean, eventsPluginSecret?: string): Promise<Response> {
   const list = await cms.get(listId);
   if (list.page_type !== 'mail_list') return notFoundView(views, 'Guest list not found.', jsonOnly);
   const q = url.searchParams.get('q')?.trim() ?? '';
+  const eventId = pageId(pointer(list.lect, 'event'));
+  if (q && eventId) {
+    const scan = await scanResults(cms, views, eventId, [list], q, jsonOnly, eventsPluginSecret);
+    if (scan) return scan;
+  }
   const guests = q ? await searchGuests(cms, listId, q) : [];
+  if (eventId && guests.length === 1) return redirect(`${KIOSK_BASE}/${eventId}/guests/${guests[0].id}`);
 
   return adminView(views, `Search — ${list.name}`, 'guest-search', {
     listName: list.name,
@@ -354,6 +358,7 @@ async function guestSearch(cms: CmsClient, views: Fetcher, listId: number, url: 
     searchAction: `${ADMIN_BASE}/rsvp/${listId}/guests/search`,
     returnTo: `${ADMIN_BASE}/rsvp/${listId}/guests/search${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     checkinAction: `${ADMIN_BASE}/rsvp/${listId}/guests`,
+    guestsHidden: guests.some(isHiddenGuest),
     guests: guests.map((guest) => ({
       id: guest.id,
       name: guest.name,
@@ -370,7 +375,7 @@ async function manualCheckin(cms: CmsClient, listId: number, guestId: number | n
   const guest = await requireGuestInList(cms, listId, guestId);
   if (!guest) return new Response('not found', { status: 404 });
 
-  if (mainCheckinCount(guest) === 0) await recordCheckin(cms, guest, formatMainMessage('kiosk'));
+  if (mainCheckinCount(guest) < maxMainCheckins(guest)) await recordCheckin(cms, guest, formatMainMessage('kiosk'));
 
   const form = await request.formData().catch(() => null);
   const returnTo = safeAdminReturn(form?.get('return_to')) || `${ADMIN_BASE}/rsvp/${listId}/guests/search`;
@@ -421,7 +426,7 @@ async function handleKioskAdmin(
 
   const sub = segments[1];
   if (!sub || sub === 'scan') return kioskScan(cms, views, event, request, jsonOnly, access, eventsPluginSecret);
-  if (sub === 'search') return kioskSearch(cms, views, event, url, jsonOnly);
+  if (sub === 'search') return kioskSearch(cms, views, event, url, jsonOnly, eventsPluginSecret);
   if (sub === 'settings') return kioskView(views, `Settings — ${event.name}`, 'kiosk-settings', {
     eventName: event.name,
     backHref: `${ADMIN_BASE}/events/${event.id}`,
@@ -476,24 +481,28 @@ async function kioskScan(
   if (request.method === 'POST') {
     const form = await request.formData();
     const code = String(form.get('code') ?? '').trim();
-    const guest = code ? await findGuestByCodeInEvent(cms, event.id, code, eventsPluginSecret) : null;
-    if (guest) return redirect(`${KIOSK_BASE}/${event.id}/guests/${guest.id}`);
+    const result = code ? await scanResults(cms, views, event.id, await listByEvent(cms, 'mail_list', event.id), code, jsonOnly, eventsPluginSecret) : null;
+    if (result) return result;
     return kioskView(views, event.name, 'kiosk-scan', { ...data, error: 'No guest found for that code.' }, jsonOnly, { camera: true });
   }
   return kioskView(views, event.name, 'kiosk-scan', data, jsonOnly, { camera: true });
 }
 
-async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: URL, jsonOnly: boolean): Promise<Response> {
+async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: URL, jsonOnly: boolean, eventsPluginSecret?: string): Promise<Response> {
   const q = url.searchParams.get('q')?.trim() ?? '';
   // `field` selects a custom-field search (match that field's value) instead of
   // the default name/email/organization/phone search.
   const fieldParam = url.searchParams.get('field')?.trim() ?? '';
   const lists = q ? await listByEvent(cms, 'mail_list', event.id) : [];
   const listById = new Map(lists.map((list) => [list.id, list]));
+  if (q && !fieldParam) {
+    const result = await scanResults(cms, views, event.id, lists, q, jsonOnly, eventsPluginSecret);
+    if (result) return result;
+  }
   const customField = fieldParam
     ? eventCustomFields(event, lists).find((field) => field.key === fieldParam || field.legacyKey === fieldParam) ?? null
     : null;
-  const matches = q ? await searchGuestsInEvent(cms, listById, q) : [];
+  const matches = q ? await guestsInLists(cms, lists, q) : [];
   const filteredMatches = customField ? filterGuestsByCustomField(matches, customField, q) : matches;
 
   const guests: Array<{ id: number; name: string; organization: string; listName: string; checkedIn: boolean; guestHref: string }> = [];
@@ -510,6 +519,7 @@ async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: 
       guestHref: `${KIOSK_BASE}/${event.id}/guests/${guest.id}`,
     });
   }
+  if (!fieldParam && guests.length === 1) return redirect(guests[0].guestHref);
   return kioskView(views, `Search — ${event.name}`, 'kiosk-search', {
     eventName: event.name,
     eventId: event.id,
@@ -517,17 +527,24 @@ async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: 
     field: customField ? customField.key : '',
     fieldLabel: customField ? customField.label : '',
     guests,
+    guestsHidden: filteredMatches.some(isHiddenGuest),
     scanHref: `${KIOSK_BASE}/${event.id}/scan`,
     settingsHref: `${KIOSK_BASE}/${event.id}/settings`,
   }, jsonOnly);
 }
 
-async function searchGuestsInEvent(cms: CmsClient, listById: Map<number, CmsPage>, q: string): Promise<CmsPage[]> {
-  if (listById.size === 0) return [];
-  const query = q.trim();
-  if (!query) return [];
-  const { pages } = await cms.listByPointerValues('guest', 'mail_list', [...listById.keys()], { q: query, limit: 500 });
-  return pages;
+/** Bound pointer batches keep event-wide reads scoped and URLs manageable. */
+async function guestsInLists(cms: CmsClient, lists: CmsPage[], q?: string): Promise<CmsPage[]> {
+  const byId = new Map<number, CmsPage>();
+  for (let index = 0; index < lists.length; index += 100) {
+    const ids = lists.slice(index, index + 100).map((list) => list.id);
+    const allowed = new Set(ids);
+    const pages = await listAllPages((offset) => cms.listByPointerValues('guest', 'mail_list', ids, { q, limit: 500, offset }));
+    for (const guest of pages) {
+      if (allowed.has(guestListId(guest) ?? 0)) byId.set(guest.id, guest);
+    }
+  }
+  return [...byId.values()];
 }
 
 function guestListId(guest: CmsPage): number | null {
@@ -558,6 +575,7 @@ async function kioskAdhocGuest(cms: CmsClient, views: Fetcher, event: CmsPage, r
     name,
     email: String(form.get('email') ?? '').trim(),
     phone: String(form.get('phone') ?? '').trim(),
+    jobTitle: String(form.get('job_title') ?? '').trim(),
     organization: String(form.get('organization') ?? '').trim(),
     plusGuests: Number.parseInt(String(form.get('plus_guests') ?? '0'), 10) || 0,
   });
@@ -588,15 +606,20 @@ async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: 
   if (action && request.method === 'POST') {
     if (!access.canCheckIn) return forbidden();
     const previousCheckinCount = checkins(guest.lect).length;
-    guest = await performGuestAction(cms, guest, event, action, request);
+    try {
+      guest = await performGuestAction(cms, guest, event, action, request);
+    } catch (error) {
+      if (error instanceof RfidConflictError) return new Response(error.message, { status: 409 });
+      throw error;
+    }
     if (jsonOnly) {
-      const autoPrint = action.startsWith('checkin-') && checkins(guest.lect).length > previousCheckinCount;
+      const autoPrint = (action.startsWith('checkin-') || action === 'save-rfid') && checkins(guest.lect).length > previousCheckinCount;
       return renderKioskGuest(cms, views, event, list, guest, true, access, returnTo, autoPrint);
     }
     return redirect(`${KIOSK_BASE}/${event.id}/guests/${guest.id}${returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''}`);
   }
 
-  return renderKioskGuest(cms, views, event, list, guest, jsonOnly, access, returnTo);
+  return renderKioskGuest(cms, views, event, list, guest, jsonOnly, access, returnTo, false, url.searchParams.get('plus_index'));
 }
 
 async function performGuestAction(cms: CmsClient, guest: CmsPage, event: CmsPage, action: string, request: Request): Promise<CmsPage> {
@@ -640,16 +663,17 @@ async function performGuestAction(cms: CmsClient, guest: CmsPage, event: CmsPage
   if (action === 'save-rfid') {
     if (!eventRfidEnabled(event)) return guest;
     const tag = String(form?.get('tag') ?? '').trim();
-    if (tag) return saveRfid(cms, guest, tag);
+    if (tag) return saveRfid(cms, guest, tag, form?.get('replace_barcode') === 'yes');
     return guest;
   }
   return guest;
 }
 
-async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, list: CmsPage, guest: CmsPage, jsonOnly: boolean, access: CheckinAccess, returnTo = '', autoPrint = false): Promise<Response> {
+async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, list: CmsPage, guest: CmsPage, jsonOnly: boolean, access: CheckinAccess, returnTo = '', autoPrint = false, scannedIndex: string | null = null): Promise<Response> {
   const cap = plusGuestsCap(guest);
   const plusGuests = Array.from({ length: cap }, (_, index) => ({
     index,
+    scanned: scannedIndex !== null && String(index) === scannedIndex,
     label: `Plus guest ${index + 1}`,
     checkedIn: plusCheckinCount(guest, index) > 0,
   }));
@@ -658,7 +682,8 @@ async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, 
   const actionBase = `${KIOSK_BASE}/${event.id}/guests/${guest.id}`;
   // Badge previews are additive to check-in; an unavailable labels endpoint
   // must not prevent door staff from opening a guest record.
-  const labels = await eventLabels(cms, event.id).catch(() => []);
+  // A badge for a hidden guest would print ***, so none is offered.
+  const labels = isHiddenGuest(guest) ? [] : await eventLabels(cms, event.id).catch(() => []);
   const tokens = guestTokens(guest, list, event);
 
   return kioskView(views, guest.name, 'kiosk-guest', {
@@ -666,6 +691,7 @@ async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, 
     eventName: event.name,
     guestId: guest.id,
     guestName: guest.name,
+    guestsHidden: isHiddenGuest(guest),
     // Guest photo (the legacy attendee-details screen showed one). The guest
     // `picture` attr is an absolute URL or a CMS media path; the kiosk renders
     // under the CMS admin proxy, so root-relative paths resolve correctly.
@@ -701,6 +727,7 @@ function eventRfidEnabled(event: CmsPage): boolean {
 }
 
 async function renderBadge(cms: CmsClient, event: CmsPage, list: CmsPage, guest: CmsPage): Promise<Response> {
+  if (isHiddenGuest(guest)) return new Response('Badge not printed: the CMS hides this guest’s details.', { status: 403 });
   const labels = await eventLabels(cms, event.id);
   if (!labels.length) return new Response('No badge template configured for this event yet.', { status: 404 });
   const frame = labelFrame(labels[0]);
@@ -708,29 +735,37 @@ async function renderBadge(cms: CmsClient, event: CmsPage, list: CmsPage, guest:
   return new Response(svg, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
 }
 
-/** Scans every guest list on the event, in order, for a guest whose qrcode/barcode matches. */
-async function findGuestByCodeInEvent(
-  cms: CmsClient,
-  eventId: number,
-  code: string,
-  eventsPluginSecret?: string,
-): Promise<CmsPage | null> {
-  const lists = await listByEvent(cms, 'mail_list', eventId);
+/** A code may identify several guests; never choose an arbitrary first match. */
+async function scanResults(
+  cms: CmsClient, views: Fetcher, eventId: number, lists: CmsPage[], code: string,
+  jsonOnly: boolean, eventsPluginSecret?: string,
+): Promise<Response | null> {
   const signed = await resolveCheckinCode(code, eventsPluginSecret);
   if (signed) {
     const list = lists.find((candidate) => candidate.id === signed.listId);
-    if (!list) return null; // A valid code for another event must not escape this kiosk.
+    if (!list) return notFoundView(views, 'Guest not found in this event or list.', jsonOnly);
     const guest = await cms.get(signed.guestId).catch(() => null);
-    if (guest?.page_type === 'guest' && guest.page_id === list.id) return guest;
-    return null;
+    if (!guest || guest.page_type !== 'guest' || guest.page_id !== list.id) return notFoundView(views, 'Guest not found.', jsonOnly);
+    if (signed.kind === 'plus' && signed.index >= plusGuestsCap(guest)) return notFoundView(views, 'Invalid companion code.', jsonOnly);
+    return redirect(`${KIOSK_BASE}/${eventId}/guests/${guest.id}${signed.kind === 'plus' ? `?plus_index=${signed.index}` : ''}`);
   }
-
-  // Legacy RFID/barcode and manually-paired QR values remain list-scoped.
-  for (const list of lists) {
-    const guest = await findGuestByCode(cms, list.id, code);
-    if (guest) return guest;
-  }
-  return null;
+  // Invalid native codes must not silently fall back to unrelated text results.
+  if (/^EAI[^\s]*:/i.test(code) || /(?:^|\/)checkin\//.test(code)) return notFoundView(views, 'Invalid check-in code.', jsonOnly);
+  const matches = guestsMatchingCode(await guestsInLists(cms, lists), code);
+  if (!matches.length) return null;
+  if (matches.length === 1) return redirect(`${KIOSK_BASE}/${eventId}/guests/${matches[0].id}`);
+  return kioskView(views, 'Select guest', 'scan-results', {
+    backHref: `${KIOSK_BASE}/${eventId}/scan`,
+    count: matches.length,
+    guestsHidden: matches.some(isHiddenGuest),
+    groups: lists.map((list) => ({
+      name: list.name,
+      guests: matches.filter((guest) => guestListId(guest) === list.id).map((guest) => ({
+        name: guest.name, organization: attr(guest.lect, 'organization'),
+        guestHref: `${KIOSK_BASE}/${eventId}/guests/${guest.id}`,
+      })),
+    })).filter((group) => group.guests.length),
+  }, jsonOnly);
 }
 
 function pageId(value: unknown): number | null {

@@ -25,6 +25,9 @@ import {
   type CmsCreditMethods,
 } from '@lionrockjs/worker-cms-plugin-decorator-credits';
 
+import { checkins, parseCheckinEntry, maxMainCheckins, plusGuestsCap } from './checkin-state';
+export { checkins } from './checkin-state';
+
 /** Manifest id — must equal MANIFEST.id and the CMS-registered plugin id. */
 export const PLUGIN_ID = 'checkin';
 
@@ -41,6 +44,19 @@ export {
   type CmsPageInput,
 };
 
+/** The host-signed `acting_token` of the user behind an admin request, or null. */
+export function actingToken(request: Request): string | null {
+  try {
+    const user = JSON.parse(request.headers.get('x-cms-user') ?? '') as { acting_token?: unknown } | null;
+    return typeof user?.acting_token === 'string' && user.acting_token ? user.acting_token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The CMS sends *** for a name it hides from this plugin or from the signed-in user. */
+export const isHiddenGuest = (guest: CmsPage): boolean => guest.name === '***';
+
 export class CmsClient extends BaseCmsClient {
   declare credits: CmsCreditMethods['credits'];
   declare creditQuote: CmsCreditMethods['creditQuote'];
@@ -49,9 +65,25 @@ export class CmsClient extends BaseCmsClient {
 
   private readonly cmsUrl: string;
   private readonly pluginSecret: string;
+  private readonly actingHeaders: Record<string, string>;
 
-  constructor(env: CmsClientEnv) {
-    super({ cmsUrl: env.CMS_URL, pluginSecret: env.PLUGIN_SECRET, pluginId: PLUGIN_ID, fetcher: (input, init) => globalThis.fetch(input, init) });
+  /** `actingToken` is the host's signed proof of the signed-in user. The CMS
+   * shows real guest details, and lets a search match fields labelled as PII, only
+   * when it names one who may see them. `partialNames` asks for names like
+   * `J*** Ex***e`, for pages anyone with the link can open. */
+  constructor(env: CmsClientEnv, actingToken?: string | null, partialNames = false) {
+    const actingHeaders: Record<string, string> = {
+      ...(actingToken ? { 'x-acting-user-token': actingToken } : {}),
+      ...(partialNames ? { 'x-mask-style': 'partial' } : {}),
+    };
+    super({
+      cmsUrl: env.CMS_URL, pluginSecret: env.PLUGIN_SECRET, pluginId: PLUGIN_ID,
+      // Every call carries the plugin secret, so a redirect is never followed.
+      fetcher: (input, init) => globalThis.fetch(input, {
+        ...init, redirect: 'manual', headers: { ...init?.headers as Record<string, string>, ...actingHeaders },
+      }),
+    });
+    this.actingHeaders = actingHeaders;
     this.cmsUrl = String(env.CMS_URL ?? '').replace(/\/+$/, '');
     this.pluginSecret = String(env.PLUGIN_SECRET ?? '');
     return withCredits(this);
@@ -78,9 +110,11 @@ export class CmsClient extends BaseCmsClient {
     const path = `/pages?${params.toString()}`;
     const response = await globalThis.fetch(`${this.cmsUrl}/__cms${path}`, {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         'x-plugin-secret': this.pluginSecret,
         'x-plugin-id': PLUGIN_ID,
+        ...this.actingHeaders,
       },
     });
     if (!response.ok) throw new CmsApiError(response.status, await cmsErrorCode(response), 'GET', path);
@@ -90,15 +124,17 @@ export class CmsClient extends BaseCmsClient {
   /** List pages annotated with the CMS's current live/published state. */
   async listWithLiveStatus(
     pageType: string,
-    opts: { parentId?: number; limit?: number } = {},
+    opts: { parentId?: number; limit?: number; offset?: number } = {},
   ): Promise<{ pages: Array<CmsPage & { isPublished?: boolean }>; total: number }> {
     const params = new URLSearchParams({ page_type: pageType, include_live_status: '1' });
     if (opts.parentId != null) params.set('page_id', String(opts.parentId));
     if (opts.limit != null) params.set('limit', String(opts.limit));
+    if (opts.offset != null) params.set('offset', String(opts.offset));
     const path = `/pages?${params.toString()}`;
     const response = await globalThis.fetch(`${this.cmsUrl}/__cms${path}`, {
       method: 'GET',
-      headers: { 'x-plugin-secret': this.pluginSecret, 'x-plugin-id': PLUGIN_ID },
+      redirect: 'manual',
+      headers: { 'x-plugin-secret': this.pluginSecret, 'x-plugin-id': PLUGIN_ID, ...this.actingHeaders },
     });
     if (!response.ok) throw new CmsApiError(response.status, await cmsErrorCode(response), 'GET', path);
     return response.json() as Promise<{ pages: Array<CmsPage & { isPublished?: boolean }>; total: number }>;
@@ -116,54 +152,86 @@ async function cmsErrorCode(response: Response): Promise<string> {
   }
 }
 
+/** Read all pages using the actual returned page size, including host-capped pages. */
+export async function listAllPages<T extends CmsPage>(read: (offset: number) => Promise<{ pages: T[]; total: number }>): Promise<T[]> {
+  const pages: T[] = [];
+  let offset = 0;
+  while (true) {
+    const result = await read(offset);
+    pages.push(...result.pages);
+    offset += result.pages.length;
+    if (offset >= result.total) return pages;
+    // Never present a truncated response as a complete guest list.
+    if (!result.pages.length) throw new Error('CMS returned an incomplete page collection');
+  }
+}
+
+/** Event membership is a pointer, not a page parent. */
+export async function listByEvent(cms: CmsClient, pageType: string, eventId: number): Promise<CmsPage[]> {
+  const pages = await listAllPages((offset) => cms.list(pageType, {
+    pointer: { key: 'event', value: eventId }, limit: 500, offset,
+  }));
+  return pages.filter((page) => pointer(page.lect, 'event') === String(eventId));
+}
+
 export interface GuestListSummary {
   guest_count: number;
   guest_total: number;
   checked_in_count: number;
   checked_in_total: number;
-}
-
-/**
- * Selects a related collection of pages by pointer (e.g. a guest's list is
- * `_pointers.mail_list`, NOT its parent page) — `event`/`mail_list` pages
- * group by pointer, not by parent page id.
- */
-export async function listByEvent(cms: CmsClient, pageType: string, eventId: number, opts: { limit?: number } = {}): Promise<CmsPage[]> {
-  const { pages } = await cms.list(pageType, { limit: opts.limit ?? 500 });
-  const target = String(eventId);
-  return pages.filter((page) => pointer(page.lect, 'event') === target);
-}
-
-/**
- * Real check-in entries for a guest. The host seeds every blueprint block,
- * including `checkin`, with one empty row when a page is created. A row
- * counts only once it carries an actual status or date. Mirrors
- * cms-plugin-events/src/cms.ts `checkins()` exactly, since both plugins read
- * the same `guest.lect.checkin` array.
- */
-export function checkins(lect: Record<string, unknown>): Array<Record<string, unknown>> {
-  return items(lect, 'checkin').filter((entry) => String(entry.status ?? '').trim() !== '' || String(entry.date ?? '').trim() !== '');
+  main_checkins: number;
+  plus_checkins: number;
+  unique_main: number;
+  unique_plus: number;
+  confirmed: number;
+  declined: number;
+  unconfirmed: number;
+  not_sent: number;
+  sessions: Record<string, { checkins: number; guests: number }>;
 }
 
 export function emptyGuestListSummary(): GuestListSummary {
-  return { guest_count: 0, guest_total: 0, checked_in_count: 0, checked_in_total: 0 };
+  return {
+    guest_count: 0, guest_total: 0, checked_in_count: 0, checked_in_total: 0,
+    main_checkins: 0, plus_checkins: 0, unique_main: 0, unique_plus: 0,
+    confirmed: 0, declined: 0, unconfirmed: 0, not_sent: 0, sessions: {},
+  };
 }
 
-/** Tallies a list's guest pages for the check-in dashboard. */
+/** Admissions, unique attendees, RSVP records and sessions are separate totals. */
 export function computeGuestListSummary(guests: CmsPage[]): GuestListSummary {
   const summary = emptyGuestListSummary();
   for (const guest of guests) {
-    const plus = Number.parseInt(attr(guest.lect, 'plus_guests'), 10);
-    const headcount = (Number.isFinite(plus) && plus > 0 ? plus : 0) + 1;
-    const checkedIn = checkins(guest.lect).length > 0;
-
     summary.guest_count += 1;
-    summary.guest_total += headcount;
-    if (checkedIn) {
-      summary.checked_in_count += 1;
-      summary.checked_in_total += headcount;
+    summary.guest_total += maxMainCheckins(guest) + plusGuestsCap(guest);
+    const status = attr(guest.lect, 'status').toLowerCase();
+    if (status === 'confirmed') summary.confirmed += 1;
+    else if (status === 'declined' || status === 'decline') summary.declined += 1;
+    else if (status === 'unconfirmed') summary.unconfirmed += 1;
+    else summary.not_sent += 1;
+
+    let main = 0;
+    const plus = new Set<number>();
+    const sessions = new Set<string>();
+    for (const entry of checkins(guest.lect)) {
+      const parsed = parseCheckinEntry(String(entry.message ?? ''));
+      if (parsed.kind === 'main') main += 1;
+      else if (parsed.kind === 'plus') {
+        summary.plus_checkins += 1;
+        plus.add(parsed.index);
+      } else {
+        const totals = summary.sessions[parsed.sessionId] ??= { checkins: 0, guests: 0 };
+        totals.checkins += 1;
+        sessions.add(parsed.sessionId);
+      }
     }
+    for (const id of sessions) summary.sessions[id].guests += 1;
+    summary.main_checkins += main;
+    summary.unique_main += main > 0 ? 1 : 0;
+    summary.unique_plus += plus.size;
+    if (main > 0 || plus.size > 0) summary.checked_in_count += 1;
   }
+  summary.checked_in_total = summary.main_checkins + summary.plus_checkins;
   return summary;
 }
 

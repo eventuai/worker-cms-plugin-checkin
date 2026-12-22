@@ -3,7 +3,7 @@ import { CmsClient, type CmsPage } from '../src/cms';
 import {
   checkinSessions,
   createWalkInGuest,
-  findGuestByCode,
+  guestsMatchingCode,
   formatMainMessage,
   formatPlusMessage,
   formatSessionMessage,
@@ -231,11 +231,10 @@ describe('CMS-backed actions', () => {
     expect(unchanged).toBe(existing);
   });
 
-  it('findGuestByCode matches qrcode or barcode attributes', async () => {
+  it('guestsMatchingCode matches qrcode or barcode attributes', async () => {
     const guests = [guest({ id: 1, lect: { qrcode: 'ABC' } }), guest({ id: 2, lect: { barcode: 'XYZ' } })];
-    const cms = stubCms({ list: () => guests });
-    expect((await findGuestByCode(cms, 12, 'XYZ'))?.id).toBe(2);
-    expect(await findGuestByCode(cms, 12, 'nope')).toBeNull();
+    expect(guestsMatchingCode(guests, 'XYZ').map((guest) => guest.id)).toEqual([2]);
+    expect(guestsMatchingCode(guests, 'nope')).toEqual([]);
   });
 
   it('searchGuests delegates text search to Worker CMS', async () => {
@@ -266,8 +265,8 @@ describe('CMS-backed actions', () => {
       return new Response('not found', { status: 404 });
     }));
     const cms = new CmsClient({ CMS_URL: 'https://cms.test', PLUGIN_SECRET: 'secret' });
-    const created = await createWalkInGuest(cms, 12, { name: 'Walk In', plusGuests: 2 });
+    const created = await createWalkInGuest(cms, 12, { name: 'Walk In', plusGuests: 2, phone: '12345678', jobTitle: 'Engineer' });
     expect(created.id).toBe(99);
-    expect(createdBody.lect).toMatchObject({ status: 'confirmed', plus_guests: '2', _pointers: { mail_list: '12' } });
+    expect(createdBody.lect).toMatchObject({ status: 'confirmed', plus_guests: '2', phone: '12345678', job_title: 'Engineer', _pointers: { mail_list: '12' } });
   });
 });

@@ -54,7 +54,8 @@ async function handleDirectCheckin(request: Request, env: PublicEnv, segments: s
   const link = await resolveCheckinLink(segments, env.EVENTS_PLUGIN_SECRET);
   if (!link) return notFound();
 
-  const cms = new CmsClient(env);
+  // No one is signed in here, so the guest's name is only shown in part.
+  const cms = new CmsClient(env, null, true);
   let list: CmsPage;
   let guest: CmsPage;
   try {

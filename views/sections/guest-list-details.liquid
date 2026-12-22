@@ -19,6 +19,13 @@
     </a>
   </div>
 </div>
+{% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
+
+<form method="get" action="{{ readerSearchHref }}" data-reader-form class="mb-4 flex gap-2">
+  <input type="text" name="q" data-reader-input autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" aria-label="{{ "checkin.common.search_guests" | t }}" placeholder="{{ "checkin.views.kiosk_scan.code_value" | t }}">
+  <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg px-4 py-2 text-sm">{{ "checkin.common.search" | t }}</button>
+</form>
+{% render 'sections/attendance-summary', attendance: attendance, sessions: sessions %}
 
 <div class="mb-4 flex items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
   <form class="flex flex-wrap items-center gap-3" method="get" action="{{ detailHref }}" data-table-filter-form data-table-filter-target="[data-table-filter='guests']" data-table-filter-count-target="[data-table-filter-count='guests']" data-table-filter-count-label-target="[data-table-filter-count-label='guests']">
@@ -69,3 +76,5 @@
     </table>
   </div>
 </div>
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

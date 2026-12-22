@@ -2,6 +2,7 @@
   <div class="mb-4 flex items-center justify-between gap-4">
     <a class="text-sm text-gray-500 hover:text-indigo-700" href="{{ backHref }}">&larr; {{ eventName }}</a>
   </div>
+  {% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
 
   <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-4">
     {% if picture != blank %}<img src="{{ picture }}" alt="{{ "checkin.views.kiosk_guest.photo_of" | t }} {{ guestName }}" class="rounded-lg mb-3" style="max-width:8rem;max-height:8rem;object-fit:cover" loading="lazy">{% endif %}
@@ -40,7 +41,7 @@
     <div class="divide-y divide-gray-100">
       {% for plus in plusGuests %}
         <div class="flex items-center justify-between gap-3 py-2">
-          <span class="text-sm text-gray-700">{{ plus.label }}</span>
+          <span class="text-sm text-gray-700">{{ plus.label }}{% if plus.scanned %} <strong class="text-indigo-600">{{ "checkin.views.kiosk_guest.scanned_companion" | t }}</strong>{% endif %}</span>
           {% if canCheckIn %}
             {% if plus.checkedIn %}
               <form method="post" action="{{ actionBase }}/undo-plus" data-kiosk-action><input type="hidden" name="index" value="{{ plus.index }}"><button type="submit" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-lg px-3 py-1.5 text-xs cursor-pointer">{{ "checkin.common.undo" | t }}</button></form>
@@ -86,9 +87,10 @@
   <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-4">
     <h2 class="text-base font-bold text-gray-900 mb-2">{{ "checkin.views.kiosk_guest.rfid_tag" | t }}</h2>
     <p class="text-sm text-gray-500 mb-2">{% if rfid != blank %}{{ "checkin.views.kiosk_guest.bound_to" | t }}: {{ rfid }}{% else %}{{ "checkin.views.kiosk_guest.no_tag_bound" | t }}{% endif %}</p>
-    <form method="post" action="{{ actionBase }}/save-rfid" class="flex gap-2">
-      <input type="text" name="tag" placeholder="{{ "checkin.views.kiosk_guest.scan_or_type_tag" | t }}" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm">
-      <button type="submit" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.common.save" | t }}</button>
+    <form method="post" action="{{ actionBase }}/save-rfid" data-kiosk-action data-reader-form data-rfid-reader class="flex flex-wrap gap-2">
+      <input data-reader-input type="text" name="tag" placeholder="{{ "checkin.views.kiosk_guest.scan_or_type_tag" | t }}" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm">
+      {% if rfid != blank %}<label class="text-sm text-gray-500"><input type="checkbox" name="replace_barcode" value="yes"> {{ "checkin.views.kiosk_guest.replace_barcode" | t }}</label>{% endif %}
+      <button type="submit" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.views.kiosk_guest.save_rfid_checkin" | t }}</button>
     </form>
   </div>
   {% endif %}
@@ -114,3 +116,5 @@
 <script src="/admin/plugins/checkin/assets/js/printer.js"></script>
 <script src="/admin/plugins/checkin/assets/js/kiosk-labels.js"></script>
 <script src="/admin/plugins/checkin/assets/js/kiosk.js"></script>
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

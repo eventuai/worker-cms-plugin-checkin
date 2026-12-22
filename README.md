@@ -5,21 +5,21 @@ Event check-in plugin for [Worker CMS](https://github.com/eventuai) — QR/barco
 ## Features
 
 - **Admin dashboard** (`/admin/plugins/checkin`, CMS login required) — events with check-in configured, per-list check-in counts, guest search, and a link to that event's kiosk.
-- **Passcode-lite kiosk** (`/kiosk/{eventId}`) — a door/tablet device unlocks with the event's `checkin_lite_passcode` (no CMS login needed) and can then:
-  - scan a QR/barcode or enter a code manually — searches every guest list on the event
-  - search guests by name/email/organization across the whole event
+- **Staff kiosk** (`/admin/plugins/checkin/kiosk/{eventId}/scan`, CMS login required) — door/tablet operators can:
+  - scan a QR/barcode or enter a code manually — searches every guest list on the event, including records after the first 500; shared codes show a grouped guest selector
+  - use keyboard readers in event/list search, with focus recovery and duplicate-submission protection; a single normal text result opens directly
   - check in / undo the main attendee, named or unnamed plus guests (individually or all at once), and per-session check-ins (for multi-session events)
-  - register a walk-in guest on the spot, landing in the event's "Adhoc" list, with optional immediate check-in
-  - bind an RFID tag to a guest for future scans
-  - preview and print a badge from the event's label template, via the browser print dialog, a WebUSB label printer, or a local printer-server relay
+  - register a walk-in with name, organization, phone, job title, email and companion count in the event's existing "Adhoc" list; the shipped forms check in the main attendee
+  - bind an RFID tag and check in the main attendee in one update, with Enter/500 ms idle reader support and explicit replacement of an existing barcode
+  - preview and print a badge from the event's label template, via a WebUSB label printer or a local printer-server relay
 - **Direct QR check-in links** (`/checkin/{listId}/{guestId}/{sig}`, `/checkin/{listId}/{guestId}/{index}/{sig}`) — resolves the signed guest QR codes `cms-plugin-events` already generates, so a guest can check themselves in (or a staff member can) by opening the printed/emailed QR link directly, without the kiosk UI.
 
 ## Architecture notes
 
 - No blueprint/schema changes to `cms-plugin-events` — this plugin only reads/writes its `event`/`mail_list`/`guest`/`label` pages through its own CMS Plugin API client (plugin id `checkin`).
 - `guest.checkin[]` only stores `status`/`date`/`message`; which attendee/plus-guest-index/session a check-in belongs to is encoded into `message` via a parseable convention (`src/checkin-actions.ts`), so no schema change was needed to support multi-session and multi-plus-guest tracking.
-- RFID tags reuse the existing `barcode` guest attribute — there's no dedicated RFID field.
-- Verifying `cms-plugin-events`' already-minted guest QR signatures requires a **copy** of that plugin's `PLUGIN_SECRET` in this plugin's `EVENTS_PLUGIN_SECRET` env var (see `wrangler.toml`) — the two plugins don't share a binding.
+- RFID tags reuse the existing `barcode` guest attribute — there's no dedicated RFID field. Replaying the same paired tag does not add another main admission. Print failures do not reverse a successful check-in.
+- Verifying `cms-plugin-events`' already-minted guest QR signatures uses the Events signing key in this plugin's `EVENTS_PLUGIN_SECRET` env var (legacy single-tenant fallback: the Events `PLUGIN_SECRET`; tenant installs: `vars.EVENTS_PLUGIN_SECRET`) (see `wrangler.toml`) — the two plugins don't share a binding.
 - Badge printing ports the legacy Eventuai checkin app's client-side printer stack (`views/assets/js/printer.js`, `encoder.js`, `zxing-wasm.js`) — WebUSB pairing, a local printer-server HTTP relay with RLE compression, SVG→bitmap ESC/P encoding, and camera-based QR/barcode scanning.
 
 ## Configuration
@@ -29,7 +29,7 @@ wrangler secret put PLUGIN_SECRET         # this plugin's own CMS Plugin API cre
 wrangler secret put EVENTS_PLUGIN_SECRET  # copy of cms-plugin-events' PLUGIN_SECRET
 ```
 
-`CMS_URL` and `PUBLIC_BASE_URL` are set as vars in `wrangler.toml` (the latter is this Worker's own public origin, used to build absolute kiosk links from the CMS-hosted admin dashboard).
+`CMS_URL` configures the single-tenant CMS fallback. Staff kiosk links are relative CMS admin links; public direct QR links use the check-in Worker origin. Public `/kiosk/*` routes are not served.
 
 ## CMS registration
 
@@ -40,6 +40,25 @@ per-CMS secret in the `TENANTS` KV namespace. Keep `TENANTS` bound in deployed
 config. `CMS_URL` + `PLUGIN_SECRET` remain supported as the single-tenant
 development fallback. Approve the manifest's declared admin assets and page-type
 read/write scopes in the plugin settings.
+
+### Guest names
+
+A CMS that masks contact details sends plugins `***` for guest names, emails and
+phones. This plugin asks for the real ones with `reveal:guest`; an administrator
+approves it under **Plugins → Page types**.
+
+- Door staff also need the CMS permission `pii:reveal`. Without it they can still
+  scan and check guests in, but see `***` and cannot print badges.
+- The public QR links have no signed-in user, so they always ask the CMS for a
+  partial name such as `J*** Ex***e`. They work without the approval.
+
+## Legacy parity work
+
+The [comparison and restoration plan](docs/legacy-checkin-parity-plan.md) tracks the implemented first delivery and remaining work. Event/list dashboards now separate main/companion admissions, unique attendees, RSVP records and session attendance; session-only check-ins never credit the whole party.
+
+After deploying this update, approve the new `/assets/js/readers.js` asset and reapprove the changed `/assets/js/kiosk.js` in the CMS plugin settings. Without approved JavaScript, ordinary search, guest selection, RFID save/check-in and walk-in forms still work through server requests; automatic focus, camera submission, RFID idle submission and background printing require the approved assets.
+
+Reader race tests use an EventTarget-based DOM fixture. Real camera, RFID, USB/relay printer and CMS asset-approval smoke checks are still required before a production rollout. The client guard prevents repeat submits within a view; simultaneous writes from separate devices still use the CMS's existing full-array update semantics.
 
 ## Development
 

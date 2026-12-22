@@ -1,0 +1,10 @@
+{
+  "sections": {
+    "main": {
+      "type": "scan-results"
+    }
+  },
+  "order": [
+    "main"
+  ]
+}

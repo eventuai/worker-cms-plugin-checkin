@@ -1,8 +1,9 @@
 <div class="flex items-center justify-between gap-4 mb-4">
   <div><h1 class="text-2xl font-bold text-gray-900">{{ "checkin.common.search" | t }} — {{ listName }}</h1></div>
 </div>
-<form class="mb-4" method="get" action="{{ searchAction }}">
-  <input class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" name="q" value="{{ query }}" placeholder="{{ "checkin.common.search_name_email_company" | t }}">
+{% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
+<form data-reader-form class="mb-4" method="get" action="{{ searchAction }}">
+  <input class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" name="q" value="{{ query }}" placeholder="{{ "checkin.common.search_name_email_company" | t }}" data-reader-input>
 </form>
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
   <table class="w-full min-w-[560px] text-left relative">
@@ -23,3 +24,5 @@
     </tbody>
   </table>
 </div>
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

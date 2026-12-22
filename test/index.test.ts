@@ -240,7 +240,7 @@ describe('kiosk (login-gated admin surface)', () => {
     expect(kioskScript).toContain("bitmapOutput.value = printCommands.join('\\n')");
     expect(kioskScript.match(/connectAndPrintWithBitmap\(bitmapOutput\)/g)).toHaveLength(1);
     expect(kioskScript).toContain("actionUrl.searchParams.set('json', '1')");
-    expect(kioskScript).toContain('if (payload?.data?.autoPrint)');
+    expect(kioskScript).toContain('if (payload?.data?.autoPrint &&');
     expect(kioskScript).toContain('if (printButton) await printBadges(printButton)');
     expect(kioskScript).toContain('const width = Math.round(svgWidth * 2)');
     expect(kioskScript).toContain('const height = Math.round(svgHeight * 2)');
@@ -544,7 +544,7 @@ describe('kiosk (login-gated admin surface)', () => {
     expect(response.status).toBe(404);
   });
 
-  it('searches kiosk guests once and maps results back to the event guest lists', async () => {
+  it('resolves codes before text search and maps results back to the event guest lists', async () => {
     let guestSearches = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input : input.url);
@@ -560,6 +560,7 @@ describe('kiosk (login-gated admin surface)', () => {
       }
       if (url.pathname === '/__cms/pages' && url.searchParams.get('page_type') === 'guest') {
         guestSearches += 1;
+        if (!url.searchParams.has('q')) return Response.json({ pages: [], total: 0 });
         expect(url.searchParams.get('q')).toBe('陳');
         expect(url.searchParams.get('pointer_key')).toBe('mail_list');
         expect(url.searchParams.get('pointer_values')).toBe('12,13');
@@ -579,7 +580,7 @@ describe('kiosk (login-gated admin surface)', () => {
     );
     const html = await renderedText(response);
 
-    expect(guestSearches).toBe(1);
+    expect(guestSearches).toBe(2);
     expect(html).toContain('陳美玲');
     expect(html).toContain('VIP');
     expect(html).toContain('陳家豪');
@@ -750,13 +751,11 @@ describe('event dashboard (parity with legacy guest-lists page)', () => {
         ], total: 2 });
       }
       if (url.pathname === '/__cms/pages' && url.searchParams.get('page_type') === 'guest') {
-        const listId = url.searchParams.get('pointer_value');
-        if (listId === '12') {
-          return Response.json({ pages: [{ id: 34, page_type: 'guest', name: 'Ada Lovelace', page_id: 12, lect: { email: 'ada@example.com', status: 'confirmed' } }], total: 1 });
-        }
-        if (listId === '13') {
-          return Response.json({ pages: [{ id: 35, page_type: 'guest', name: 'Grace Hopper', page_id: 13, lect: { email: 'grace@example.com', status: 'invited' } }], total: 1 });
-        }
+        expect(url.searchParams.get('pointer_values')).toBe('12,13');
+        return Response.json({ pages: [
+          { id: 34, page_type: 'guest', name: 'Ada Lovelace', page_id: 12, lect: { email: 'ada@example.com', status: 'confirmed' } },
+          { id: 35, page_type: 'guest', name: 'Grace Hopper', page_id: 13, lect: { email: 'grace@example.com', status: 'invited' } },
+        ], total: 2 });
       }
       return new Response('not found', { status: 404 });
     }));
@@ -798,7 +797,7 @@ describe('event dashboard (parity with legacy guest-lists page)', () => {
         return Response.json({ pages: [{ id: 12, page_type: 'mail_list', name: 'VIP', lect: { _pointers: { event: '7' } } }], total: 1 });
       }
       if (url.pathname === '/__cms/pages' && url.searchParams.get('page_type') === 'guest') {
-        expect(url.searchParams.get('pointer_value')).toBe('12');
+        expect(url.searchParams.get('pointer_values')).toBe('12');
         return Response.json({ pages: guests, total: guests.length });
       }
       return new Response('not found', { status: 404 });

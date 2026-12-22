@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "trustLevel": "trusted-ui",
   "autoTenant": true,
+  "capabilities": ["reveal:guest"],
   "i18n": true,
   "nav": [
     {
@@ -59,6 +60,10 @@
     {
       "path": "/assets/js/qrcode.min.js",
       "label": "QR code generator library (qrcode-generator 1.4.4, MIT)"
+    },
+    {
+      "path": "/assets/js/readers.js",
+      "label": "Keyboard QR and RFID readers"
     }
   ],
   "contentTypes": {

@@ -19,7 +19,7 @@ import {
   serveViewAsset,
   tenantClientEnv,
 } from '@lionrockjs/worker-cms-plugin';
-import { CmsApiError, CmsClient, CmsNotConfiguredError } from './cms';
+import { CmsApiError, CmsClient, actingToken, CmsNotConfiguredError } from './cms';
 import { handleCheckinAdmin } from './admin';
 import { handlePublicCheckin, type PublicEnv } from './public';
 import { checkinAccessForRequest, forbidden } from './permissions';
@@ -111,7 +111,7 @@ async function handleAdmin(request: Request, env: PluginEnv, url: URL): Promise<
 
   let cms: CmsClient;
   try {
-    cms = new CmsClient(env);
+    cms = new CmsClient(env, actingToken(request));
   } catch (error) {
     if (error instanceof CmsNotConfiguredError) return adminView(env.VIEWS, 'Error', 'error', { message: error.message, showConfig: true }, jsonOnly);
     throw error;

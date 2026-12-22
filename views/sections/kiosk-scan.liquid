@@ -22,16 +22,16 @@
     </div>
     <p id="scanStatus" class="text-center text-sm text-gray-500 mt-2">{{ "checkin.views.kiosk_scan.starting_camera" | t }}&hellip;</p>
 
-    <form id="scanCodeForm" method="post" action="{{ scanAction }}" class="mt-4">
+    <form data-reader-form id="scanCodeForm" method="post" action="{{ scanAction }}" class="mt-4">
       <label for="scanCodeInput" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.views.kiosk_scan.enter_code_manually" | t }}</label>
-      <input type="text" name="code" id="scanCodeInput" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.kiosk_scan.code_value" | t }}">
+      <input type="text" name="code" id="scanCodeInput" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.views.kiosk_scan.code_value" | t }}" data-reader-input>
       <button type="submit" class="w-full mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.views.kiosk_scan.find_guest" | t }}</button>
     </form>
   </div>
 
-  <form method="get" action="{{ searchHref }}" class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
+  <form data-reader-form method="get" action="{{ searchHref }}" class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
     <label for="scanSearchInput" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.views.kiosk_scan.or_search_by_name" | t }}</label>
-    <input type="text" name="q" id="scanSearchInput" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.name_email_company" | t }}&hellip;">
+    <input type="text" name="q" id="scanSearchInput" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{{ "checkin.common.name_email_company" | t }}&hellip;" data-reader-input>
     <button type="submit" class="w-full mt-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.common.search" | t }}</button>
   </form>
 
@@ -42,6 +42,10 @@
     <input type="text" name="name" id="adhocName" required class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2">
     <label for="adhocOrg" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.organization" | t }}</label>
     <input type="text" name="organization" id="adhocOrg" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2">
+    <label for="adhocJobTitle" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.job_title" | t }}</label>
+    <input type="text" name="job_title" id="adhocJobTitle" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2">
+    <label for="adhocPhone" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.phone" | t }}</label>
+    <input type="tel" name="phone" id="adhocPhone" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2">
     <label for="adhocEmail" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.email" | t }}</label>
     <input type="email" name="email" id="adhocEmail" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2">
     <label for="adhocPlus" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.common.plus_guests" | t }}</label>
@@ -55,3 +59,5 @@
 <link rel="preload" href="/admin/plugins/checkin/assets/wasm/zxing_reader.wasm" as="fetch" type="application/wasm" crossorigin="anonymous">
 <script src="/admin/plugins/checkin/assets/js/zxing-wasm.js"></script>
 <script src="/admin/plugins/checkin/assets/js/kiosk.js"></script>
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

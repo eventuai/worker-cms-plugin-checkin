@@ -6,13 +6,14 @@
     </div>
     <a class="text-sm text-indigo-600 hover:text-indigo-800 font-medium" href="{{ scanHref }}">{{ "checkin.common.scan" | t }} &rarr;</a>
   </div>
+  {% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
 
-  <form method="get" class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
+  <form data-reader-form method="get" class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
     {% if field != blank %}
       <input type="hidden" name="field" value="{{ field }}">
       <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">{{ "checkin.views.kiosk_search.searching_by" | t }} {{ fieldLabel }}</p>
     {% endif %}
-    <input type="text" name="q" value="{{ query }}" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{% if field != blank %}{{ fieldLabel }} {{ "checkin.views.kiosk_search.value" | t }}&hellip;{% else %}{{ "checkin.common.name_email_company" | t }}&hellip;{% endif %}">
+    <input type="text" name="q" value="{{ query }}" autocomplete="off" class="w-full block px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="{% if field != blank %}{{ fieldLabel }} {{ "checkin.views.kiosk_search.value" | t }}&hellip;{% else %}{{ "checkin.common.name_email_company" | t }}&hellip;{% endif %}" data-reader-input>
     <button type="submit" class="w-full mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg px-4 py-2 text-sm cursor-pointer">{{ "checkin.common.search" | t }}</button>
   </form>
 
@@ -27,3 +28,5 @@
     {% endfor %}
   </div>
 </div>
+
+<script src="/admin/plugins/checkin/assets/js/readers.js"></script>

@@ -279,11 +279,11 @@ async function initScanner() {
       // signed Events QR and opens the matching guest; navigating an absolute
       // /checkin URL here would incorrectly send the browser to the CMS host.
       if (codeInput) codeInput.value = checkinCode;
-      if (codeForm) codeForm.submit();
+      if (codeForm) codeForm.requestSubmit();
       return;
     }
     if (codeInput) codeInput.value = text;
-    if (codeForm) codeForm.submit();
+    if (codeForm) codeForm.requestSubmit();
   }
 }
 
@@ -428,12 +428,22 @@ async function initGuestActions() {
   if (!root) return;
   const i18n = (name, fallback) => root.getAttribute('data-i18n-' + name) || fallback;
 
+  let saving = false;
   root.querySelectorAll('form[data-kiosk-action]').forEach((form) => {
+    if (form.dataset.kioskBound) return;
+    form.dataset.kioskBound = '1';
     form.addEventListener('submit', async (event) => {
+      if (event.defaultPrevented) return;
       event.preventDefault();
+      if (saving) return;
       const confirmation = form.getAttribute('data-confirm');
       if (confirmation && !window.confirm(confirmation)) return;
 
+      saving = true;
+      const body = new FormData(form);
+      const readerInput = form.querySelector('[data-reader-input]');
+      if (readerInput) readerInput.readOnly = true;
+      form.setAttribute('aria-busy', 'true');
       const button = form.querySelector('button[type="submit"]');
       const originalText = button?.textContent || '';
       if (button) {
@@ -446,7 +456,7 @@ async function initGuestActions() {
         actionUrl.searchParams.set('json', '1');
         const response = await fetch(actionUrl, {
           method: 'POST',
-          body: new FormData(form),
+          body,
           credentials: 'same-origin',
           headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
         });
@@ -457,12 +467,15 @@ async function initGuestActions() {
         if (typeof window.renderKioskLabels === 'function') window.renderKioskLabels(nextRoot);
         initBadgePrint();
         initGuestActions();
-        if (payload?.data?.autoPrint) {
+        if (payload?.data?.autoPrint && typeof getPrinterMode === 'function' && getPrinterMode() !== 'none') {
           const printButton = nextRoot.querySelector('[data-print-badges]');
           if (printButton) await printBadges(printButton);
         }
       } catch (error) {
         console.error('Kiosk guest action failed:', error);
+        saving = false;
+        form.removeAttribute('aria-busy');
+        if (readerInput) { readerInput.readOnly = false; readerInput.focus(); readerInput.select(); }
         alert(i18n('update-error', 'Could not update check-in:') + ' ' + error.message);
         if (button) {
           button.disabled = false;

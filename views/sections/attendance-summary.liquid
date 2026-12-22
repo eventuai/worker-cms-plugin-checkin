@@ -1,0 +1,19 @@
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
+  <h2 class="text-lg font-bold text-gray-900 mb-2">{{ "checkin.views.attendance.title" | t }}</h2>
+  <dl class="grid grid-cols-2 gap-3 text-sm text-gray-700">
+    <div><dt>{{ "checkin.views.attendance.main_admissions" | t }}</dt><dd>{{ attendance.main_checkins }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.companion_admissions" | t }}</dt><dd>{{ attendance.plus_checkins }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.unique_main" | t }}</dt><dd>{{ attendance.unique_main }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.unique_companions" | t }}</dt><dd>{{ attendance.unique_plus }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.confirmed" | t }}</dt><dd>{{ attendance.confirmed }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.declined" | t }}</dt><dd>{{ attendance.declined }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.unconfirmed" | t }}</dt><dd>{{ attendance.unconfirmed }}</dd></div>
+    <div><dt>{{ "checkin.views.attendance.not_sent" | t }}</dt><dd>{{ attendance.not_sent }}</dd></div>
+  </dl>
+</div>
+{% if sessions.size > 0 %}
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mt-4">
+  <h2 class="text-lg font-bold text-gray-900 mb-2">{{ "checkin.views.kiosk_guest.sessions" | t }}</h2>
+  {% for session in sessions %}<p class="text-sm text-gray-700">{{ session.name }}: {{ session.guests | default: 0 }} {{ "checkin.common.guests" | t }} ({{ session.checkins | default: 0 }} {{ "checkin.views.attendance.admissions" | t }})</p>{% endfor %}
+</div>
+{% endif %}

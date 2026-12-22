@@ -1,0 +1,15 @@
+<div class="max-w-md">
+  <a href="{{ backHref }}" class="text-sm text-indigo-600">← {{ "checkin.common.scan" | t }}</a>
+  <h1 class="text-2xl font-bold text-gray-900 mt-4">{{ "checkin.views.scan_results.select_guest" | t }}</h1>
+  <p class="text-sm text-gray-500 mb-4">{{ count }} {{ "checkin.views.scan_results.shared_code" | t }}</p>
+  {% if guestsHidden %}{% render 'sections/hidden-guests' %}{% endif %}
+  {% for group in groups %}
+    <h2 class="text-lg font-bold text-gray-900 mt-4 mb-2">{{ group.name }}</h2>
+    {% for guest in group.guests %}
+      <a href="{{ guest.guestHref }}" class="block bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-2 hover:bg-gray-50">
+        <span class="font-semibold text-gray-900">{{ guest.name }}</span>
+        <span class="block text-sm text-gray-500">{{ guest.organization }}</span>
+      </a>
+    {% endfor %}
+  {% endfor %}
+</div>
