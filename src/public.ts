@@ -63,7 +63,7 @@ async function handleDirectCheckin(request: Request, env: PublicEnv, segments: s
   } catch {
     return notFound();
   }
-  if (list.page_type !== 'mail_list' || guest.page_type !== 'guest' || guest.page_id !== link.listId) return notFound();
+  if (list.page_type !== 'mail_list' || guest.page_type !== 'guest' || guest.page_id !== list.id) return notFound();
   if (attr(list.lect, 'allow_checkin') === 'no') return html(renderMessage('Check-in is disabled for this guest list.'));
 
   if (link.kind === 'main') {

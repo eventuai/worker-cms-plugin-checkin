@@ -26,6 +26,7 @@ import { eventLabels, guestTokens, labelDesign, labelFrame, renderLabel } from '
 import { eventCustomFields, guestCustomFieldValue, type CustomField } from './custom-fields';
 import { chineseSearchText } from './chinese';
 import { forbidden, type CheckinAccess } from './permissions';
+import { byRef, refersTo } from './page-ref';
 import { resolveCheckinCode } from './qr-links';
 
 const ADMIN_BASE = `/admin/plugins/${PLUGIN_ID}`;
@@ -49,13 +50,13 @@ export async function handleCheckinAdmin(
   if (section === 'dashboard') return dashboard(cms, views, jsonOnly);
 
   if (section === 'events') {
-    const eventId = pageId(segments[1]);
+    const eventId = await cms.idOf(segments[1]);
     if (!eventId) return notFoundView(views, 'Event not found.', jsonOnly);
     if (segments[2] === 'all-guests') {
       return eventAllGuests(cms, views, eventId, url, jsonOnly);
     }
     if (segments[2] === 'lists') {
-      const listId = pageId(segments[3]);
+      const listId = await cms.idOf(segments[3]);
       if (!listId) return notFoundView(views, 'Guest list not found.', jsonOnly);
       return guestListDetails(cms, views, eventId, listId, url, jsonOnly);
     }
@@ -67,7 +68,7 @@ export async function handleCheckinAdmin(
   }
 
   if (section === 'rsvp') {
-    const listId = pageId(segments[1]);
+    const listId = await cms.idOf(segments[1]);
     if (!listId) return notFoundView(views, 'Guest list not found.', jsonOnly);
     const sub = segments[2];
 
@@ -76,11 +77,11 @@ export async function handleCheckinAdmin(
     }
     if (sub === 'guests' && segments[4] === 'checkin' && request.method === 'POST') {
       if (!access.canCheckIn) return new Response('Forbidden', { status: 403 });
-      return manualCheckin(cms, listId, pageId(segments[3]), request);
+      return manualCheckin(cms, listId, await cms.idOf(segments[3]), request);
     }
     if (sub === 'guests' && segments[4] === 'undo' && request.method === 'POST') {
       if (!access.canCheckIn) return new Response('Forbidden', { status: 403 });
-      return manualUndo(cms, listId, pageId(segments[3]), request);
+      return manualUndo(cms, listId, await cms.idOf(segments[3]), request);
     }
   }
 
@@ -140,7 +141,7 @@ async function eventDashboard(cms: CmsClient, views: Fetcher, eventId: number, j
   const lists = (await listByEvent(cms, 'mail_list', eventId)).sort(compareByWeightThenName);
   const eventGuests = await guestsInLists(cms, lists);
   const listSummaries = lists.map((list) => {
-    const guests = eventGuests.filter((guest) => guestListId(guest) === list.id);
+    const guests = eventGuests.filter((guest) => refersTo(guestListRef(guest), list));
     return { list, guests, summary: computeGuestListSummary(guests) };
   });
 
@@ -218,7 +219,7 @@ async function eventAllGuests(cms: CmsClient, views: Fetcher, eventId: number, u
   const detailHref = `${ADMIN_BASE}/events/${event.id}/all-guests`;
   const returnTo = selectedCustomField ? `${detailHref}?cf=${encodeURIComponent(selectedCustomField.key)}` : detailHref;
   const eventGuests = await guestsInLists(cms, lists);
-  const listGuests = lists.map((list) => ({ list, pages: eventGuests.filter((guest) => guestListId(guest) === list.id) }));
+  const listGuests = lists.map((list) => ({ list, pages: eventGuests.filter((guest) => refersTo(guestListRef(guest), list)) }));
   const guests = listGuests
     .flatMap(({ list, pages }) => pages.map((guest) => ({
       id: guest.id,
@@ -286,7 +287,7 @@ async function guestListDetails(cms: CmsClient, views: Fetcher, eventId: number,
     cms.get(eventId).catch(() => null),
     cms.get(listId).catch(() => null),
   ]);
-  if (!event || event.page_type !== 'event' || !list || list.page_type !== 'mail_list' || pointer(list.lect, 'event') !== String(eventId)) {
+  if (!event || event.page_type !== 'event' || !list || list.page_type !== 'mail_list' || !(await cms.pointsTo(list, 'event', event.id))) {
     return notFoundView(views, 'Guest list not found.', jsonOnly);
   }
 
@@ -343,7 +344,7 @@ async function guestSearch(cms: CmsClient, views: Fetcher, listId: number, url: 
   const list = await cms.get(listId);
   if (list.page_type !== 'mail_list') return notFoundView(views, 'Guest list not found.', jsonOnly);
   const q = url.searchParams.get('q')?.trim() ?? '';
-  const eventId = pageId(pointer(list.lect, 'event'));
+  const eventId = await cms.idOf(pointer(list.lect, 'event'));
   if (q && eventId) {
     const scan = await scanResults(cms, views, eventId, [list], q, jsonOnly, eventsPluginSecret);
     if (scan) return scan;
@@ -418,7 +419,7 @@ async function handleKioskAdmin(
   access: CheckinAccess,
   eventsPluginSecret?: string,
 ): Promise<Response> {
-  const eventId = pageId(segments[0]);
+  const eventId = await cms.idOf(segments[0]);
   if (!eventId) return notFoundView(views, 'Event not found.', jsonOnly);
 
   const event = await cms.get(eventId).catch(() => null);
@@ -494,7 +495,7 @@ async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: 
   // the default name/email/organization/phone search.
   const fieldParam = url.searchParams.get('field')?.trim() ?? '';
   const lists = q ? await listByEvent(cms, 'mail_list', event.id) : [];
-  const listById = new Map(lists.map((list) => [list.id, list]));
+  const listByRef = byRef(lists);
   if (q && !fieldParam) {
     const result = await scanResults(cms, views, event.id, lists, q, jsonOnly, eventsPluginSecret);
     if (result) return result;
@@ -507,8 +508,7 @@ async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: 
 
   const guests: Array<{ id: number; name: string; organization: string; listName: string; checkedIn: boolean; guestHref: string }> = [];
   for (const guest of filteredMatches) {
-    const listId = guestListId(guest);
-    const list = listId ? listById.get(listId) : null;
+    const list = listByRef.get(guestListRef(guest));
     if (!list) continue;
     guests.push({
       id: guest.id,
@@ -537,18 +537,20 @@ async function kioskSearch(cms: CmsClient, views: Fetcher, event: CmsPage, url: 
 async function guestsInLists(cms: CmsClient, lists: CmsPage[], q?: string): Promise<CmsPage[]> {
   const byId = new Map<number, CmsPage>();
   for (let index = 0; index < lists.length; index += 100) {
-    const ids = lists.slice(index, index + 100).map((list) => list.id);
-    const allowed = new Set(ids);
+    const batch = lists.slice(index, index + 100);
+    const ids = batch.map((list) => list.id);
+    const allowed = byRef(batch);
     const pages = await listAllPages((offset) => cms.listByPointerValues('guest', 'mail_list', ids, { q, limit: 500, offset }));
     for (const guest of pages) {
-      if (allowed.has(guestListId(guest) ?? 0)) byId.set(guest.id, guest);
+      if (allowed.has(guestListRef(guest))) byId.set(guest.id, guest);
     }
   }
   return [...byId.values()];
 }
 
-function guestListId(guest: CmsPage): number | null {
-  return pageId(guest.page_id) ?? pageId(pointer(guest.lect, 'mail_list'));
+/** What names the guest's list: its parent id, or the pointer when it has no parent. */
+function guestListRef(guest: CmsPage): string {
+  return String(guest.page_id || pointer(guest.lect, 'mail_list'));
 }
 
 /** Guests whose custom-field value contains `q` (case-insensitive). */
@@ -585,7 +587,7 @@ async function kioskAdhocGuest(cms: CmsClient, views: Fetcher, event: CmsPage, r
 }
 
 async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: string[], url: URL, request: Request, jsonOnly: boolean, access: CheckinAccess): Promise<Response> {
-  const guestId = pageId(rest[0]);
+  const guestId = await cms.idOf(rest[0]);
   if (!guestId) return notFoundView(views, 'Guest not found.', jsonOnly);
 
   let guest = await cms.get(guestId).catch(() => null);
@@ -594,7 +596,7 @@ async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: 
   // Guest's own mail_list must belong to this event — keeps one event's kiosk
   // from reaching into another event's guests via a guessed guest id.
   const list = guest.page_id ? await cms.get(guest.page_id).catch(() => null) : null;
-  if (!list || list.page_type !== 'mail_list' || pointer(list.lect, 'event') !== String(event.id)) {
+  if (!list || list.page_type !== 'mail_list' || !(await cms.pointsTo(list, 'event', event.id))) {
     return notFoundView(views, 'Guest not found.', jsonOnly);
   }
 
@@ -742,15 +744,16 @@ async function scanResults(
 ): Promise<Response | null> {
   const signed = await resolveCheckinCode(code, eventsPluginSecret);
   if (signed) {
-    const list = lists.find((candidate) => candidate.id === signed.listId);
-    if (!list) return notFoundView(views, 'Guest not found in this event or list.', jsonOnly);
+    const listByRef = byRef(lists);
+    if (signed.listId !== null && !listByRef.has(String(signed.listId))) return notFoundView(views, 'Guest not found in this event or list.', jsonOnly);
     const guest = await cms.get(signed.guestId).catch(() => null);
-    if (!guest || guest.page_type !== 'guest' || guest.page_id !== list.id) return notFoundView(views, 'Guest not found.', jsonOnly);
+    const list = listByRef.get(String(signed.listId ?? guest?.page_id));
+    if (!guest || guest.page_type !== 'guest' || !list || guest.page_id !== list.id) return notFoundView(views, 'Guest not found.', jsonOnly);
     if (signed.kind === 'plus' && signed.index >= plusGuestsCap(guest)) return notFoundView(views, 'Invalid companion code.', jsonOnly);
     return redirect(`${KIOSK_BASE}/${eventId}/guests/${guest.id}${signed.kind === 'plus' ? `?plus_index=${signed.index}` : ''}`);
   }
   // Invalid native codes must not silently fall back to unrelated text results.
-  if (/^EAI[^\s]*:/i.test(code) || /(?:^|\/)checkin\//.test(code)) return notFoundView(views, 'Invalid check-in code.', jsonOnly);
+  if (/^EA[IU][^\s]*:/i.test(code) || /(?:^|\/)checkin\//.test(code)) return notFoundView(views, 'Invalid check-in code.', jsonOnly);
   const matches = guestsMatchingCode(await guestsInLists(cms, lists), code);
   if (!matches.length) return null;
   if (matches.length === 1) return redirect(`${KIOSK_BASE}/${eventId}/guests/${matches[0].id}`);
@@ -760,17 +763,12 @@ async function scanResults(
     guestsHidden: matches.some(isHiddenGuest),
     groups: lists.map((list) => ({
       name: list.name,
-      guests: matches.filter((guest) => guestListId(guest) === list.id).map((guest) => ({
+      guests: matches.filter((guest) => refersTo(guestListRef(guest), list)).map((guest) => ({
         name: guest.name, organization: attr(guest.lect, 'organization'),
         guestHref: `${KIOSK_BASE}/${eventId}/guests/${guest.id}`,
       })),
     })).filter((group) => group.guests.length),
   }, jsonOnly);
-}
-
-function pageId(value: unknown): number | null {
-  const id = typeof value === 'number' ? value : Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 /** Only honours same-origin `/admin*` return paths, matching cms-plugin-events' guard. */

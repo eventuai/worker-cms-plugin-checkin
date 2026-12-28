@@ -8,7 +8,6 @@
 // ============================================================
 
 import {
-  CmsClient as BaseCmsClient,
   attr,
   blocks,
   items,
@@ -24,6 +23,7 @@ import {
   withCredits,
   type CmsCreditMethods,
 } from '@lionrockjs/worker-cms-plugin-decorator-credits';
+import { PageRefClient } from './page-ref';
 
 import { checkins, parseCheckinEntry, maxMainCheckins, plusGuestsCap } from './checkin-state';
 export { checkins } from './checkin-state';
@@ -57,7 +57,7 @@ export function actingToken(request: Request): string | null {
 /** The CMS sends *** for a name it hides from this plugin or from the signed-in user. */
 export const isHiddenGuest = (guest: CmsPage): boolean => guest.name === '***';
 
-export class CmsClient extends BaseCmsClient {
+export class CmsClient extends PageRefClient {
   declare credits: CmsCreditMethods['credits'];
   declare creditQuote: CmsCreditMethods['creditQuote'];
   declare chargeCredits: CmsCreditMethods['chargeCredits'];
@@ -171,7 +171,9 @@ export async function listByEvent(cms: CmsClient, pageType: string, eventId: num
   const pages = await listAllPages((offset) => cms.list(pageType, {
     pointer: { key: 'event', value: eventId }, limit: 500, offset,
   }));
-  return pages.filter((page) => pointer(page.lect, 'event') === String(eventId));
+  const matches: CmsPage[] = [];
+  for (const page of pages) if (await cms.pointsTo(page, 'event', eventId)) matches.push(page);
+  return matches;
 }
 
 export interface GuestListSummary {

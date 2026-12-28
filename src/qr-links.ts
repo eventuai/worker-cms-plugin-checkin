@@ -8,11 +8,16 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { verifyPayload } from './crypto';
+import { signPayload, verifyPayload } from './crypto';
+import { isUuid } from './page-ref';
 
+/** Each page is named by its id or its uuid, as in the code. */
 export type CheckinLink =
-  | { kind: 'main'; listId: number; guestId: number }
-  | { kind: 'plus'; listId: number; guestId: number; index: number };
+  | { kind: 'main'; listId: number | string; guestId: number | string }
+  | { kind: 'plus'; listId: number | string; guestId: number | string; index: number };
+
+/** A printed code may name only the guest. */
+export type CheckinCode = CheckinLink | { kind: 'main'; listId: null; guestId: string } | { kind: 'plus'; listId: null; guestId: string; index: number };
 
 /**
  * Parses the path segments after `/checkin/` and verifies the trailing
@@ -25,8 +30,8 @@ export async function resolveCheckinLink(segments: string[], secret: string | un
 
   if (segments.length === 3) {
     const [listRaw, guestRaw, sig] = segments;
-    const listId = pageId([listRaw]);
-    const guestId = pageId([guestRaw]);
+    const listId = pageRef(listRaw);
+    const guestId = pageRef(guestRaw);
     if (!listId || !guestId || !sig) return null;
     const payload = `${listId}.${guestId}`;
     if (!(await verifyPayload(secret, payload, sig))) return null;
@@ -35,8 +40,8 @@ export async function resolveCheckinLink(segments: string[], secret: string | un
 
   if (segments.length === 4) {
     const [listRaw, guestRaw, indexRaw, sig] = segments;
-    const listId = pageId([listRaw]);
-    const guestId = pageId([guestRaw]);
+    const listId = pageRef(listRaw);
+    const guestId = pageRef(guestRaw);
     const index = Number.parseInt(indexRaw, 10);
     if (!listId || !guestId || !Number.isInteger(index) || index < 0 || !sig) return null;
     const payload = `${listId}.${guestId}.${index}`;
@@ -53,7 +58,7 @@ export async function resolveCheckinLink(segments: string[], secret: string | un
  * older printed badges use the compact `list.guest.signature` token. All
  * forms converge on the same signature verifier above.
  */
-export async function resolveCheckinCode(code: string, secret: string | undefined): Promise<CheckinLink | null> {
+export async function resolveCheckinCode(code: string, secret: string | undefined): Promise<CheckinCode | null> {
   const value = code.trim();
   if (!value) return null;
 
@@ -62,6 +67,8 @@ export async function resolveCheckinCode(code: string, secret: string | undefine
   // Events plugin secret, so resolve them before trying URL/token forms.
   const compact = resolveCompactCheckinCode(value);
   if (compact) return compact;
+  const guestCode = await resolveGuestCode(value, secret);
+  if (guestCode) return guestCode;
 
   try {
     const url = new URL(value);
@@ -123,13 +130,32 @@ function resolveCompactCheckinCode(value: string): CheckinLink | null {
     : { kind: 'plus', listId, guestId, index: plusIndex };
 }
 
+/**
+ * Resolves the printed code that names the guest by uuid:
+ * `EAU{uuid without hyphens}:{M|plus-index}:{signature}`. The signature is the
+ * first 16 hex digits of the HMAC of `checkin:{uuid}:{M|plus-index}`, made with
+ * the Events plugin's key. It is printed in upper case, which keeps the QR small.
+ */
+async function resolveGuestCode(value: string, secret: string | undefined): Promise<CheckinCode | null> {
+  const match = /^EAU([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12}):(M|[0-9]{1,6}):([0-9a-f]{16})$/i.exec(value);
+  if (!match || !secret) return null;
+  const guestId = match.slice(1, 6).join('-').toLowerCase();
+  const marker = match[6].toUpperCase();
+  const signature = await signPayload(secret, `checkin:${guestId}:${marker}`);
+  if (match[7].toLowerCase() !== signature.slice(0, 16)) return null;
+  return marker === 'M'
+    ? { kind: 'main', listId: null, guestId }
+    : { kind: 'plus', listId: null, guestId, index: Number(marker) };
+}
+
 function parseBase32Id(value: string, allowNegative = false): number | null {
   if (!(allowNegative ? /^-?[0-9a-v]+$/i : /^[0-9a-v]+$/i).test(value)) return null;
   const id = Number.parseInt(value, 32);
   return Number.isSafeInteger(id) && (allowNegative || id >= 0) ? id : null;
 }
 
-function pageId(parts: string[]): number | null {
-  const id = Number(parts[0]);
+function pageRef(value: string): number | string | null {
+  if (isUuid(value)) return value;
+  const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
