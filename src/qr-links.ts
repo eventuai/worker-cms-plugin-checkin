@@ -9,6 +9,7 @@
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { signPayload, verifyPayload } from './crypto';
+import type { CmsClient, CmsPage } from './cms';
 import { isUuid } from './page-ref';
 
 /** Each page is named by its id or its uuid, as in the code. */
@@ -83,6 +84,16 @@ export async function resolveCheckinCode(code: string, secret: string | undefine
 
   const tokenSegments = value.split('.').filter(Boolean);
   return resolveCheckinLink(tokenSegments, secret);
+}
+
+/**
+ * The code to print on a main guest's badge: the same one as cms-plugin-events'
+ * `CmsClient.checkinCode`, read back by `resolveGuestCode` below.
+ */
+export async function badgeCode(cms: CmsClient, listId: number, guest: CmsPage, secret: string | undefined): Promise<string> {
+  if (!secret || !isUuid(guest.uuid) || !(await cms.takesUuids())) return compactCheckinCode(listId, guest.id);
+  const signature = await signPayload(secret, `checkin:${guest.uuid}:M`);
+  return `EAU${guest.uuid.replaceAll('-', '')}:M:${signature.slice(0, 16)}`.toUpperCase();
 }
 
 /**

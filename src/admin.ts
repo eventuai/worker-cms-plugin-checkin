@@ -27,7 +27,7 @@ import { eventCustomFields, guestCustomFieldValue, type CustomField } from './cu
 import { chineseSearchText } from './chinese';
 import { forbidden, type CheckinAccess } from './permissions';
 import { byRef, refersTo } from './page-ref';
-import { resolveCheckinCode } from './qr-links';
+import { badgeCode, resolveCheckinCode } from './qr-links';
 
 const ADMIN_BASE = `/admin/plugins/${PLUGIN_ID}`;
 const GUEST_STATUSES = ['to be invited', 'onhold', 'invited', 'confirmed', 'declined', 'unconfirmed', 'Not sent'] as const;
@@ -436,7 +436,7 @@ async function handleKioskAdmin(
     if (!access.canCheckIn) return forbidden();
     return kioskAdhocGuest(cms, views, event, request, jsonOnly);
   }
-  if (sub === 'guests') return kioskGuest(cms, views, event, segments.slice(2), url, request, jsonOnly, access);
+  if (sub === 'guests') return kioskGuest(cms, views, event, segments.slice(2), url, request, jsonOnly, access, eventsPluginSecret);
 
   return notFoundView(views, 'Page not found.', jsonOnly);
 }
@@ -586,7 +586,7 @@ async function kioskAdhocGuest(cms: CmsClient, views: Fetcher, event: CmsPage, r
   return redirect(`${KIOSK_BASE}/${event.id}/guests/${guest.id}`);
 }
 
-async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: string[], url: URL, request: Request, jsonOnly: boolean, access: CheckinAccess): Promise<Response> {
+async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: string[], url: URL, request: Request, jsonOnly: boolean, access: CheckinAccess, eventsPluginSecret?: string): Promise<Response> {
   const guestId = await cms.idOf(rest[0]);
   if (!guestId) return notFoundView(views, 'Guest not found.', jsonOnly);
 
@@ -603,7 +603,7 @@ async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: 
   const action = rest[1];
   const returnTo = safeAdminReturn(url.searchParams.get('return_to'));
 
-  if (action === 'badge') return renderBadge(cms, event, list, guest);
+  if (action === 'badge') return renderBadge(cms, event, list, guest, eventsPluginSecret);
 
   if (action && request.method === 'POST') {
     if (!access.canCheckIn) return forbidden();
@@ -616,12 +616,12 @@ async function kioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, rest: 
     }
     if (jsonOnly) {
       const autoPrint = (action.startsWith('checkin-') || action === 'save-rfid') && checkins(guest.lect).length > previousCheckinCount;
-      return renderKioskGuest(cms, views, event, list, guest, true, access, returnTo, autoPrint);
+      return renderKioskGuest(cms, views, event, list, guest, true, access, eventsPluginSecret, returnTo, autoPrint);
     }
     return redirect(`${KIOSK_BASE}/${event.id}/guests/${guest.id}${returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''}`);
   }
 
-  return renderKioskGuest(cms, views, event, list, guest, jsonOnly, access, returnTo, false, url.searchParams.get('plus_index'));
+  return renderKioskGuest(cms, views, event, list, guest, jsonOnly, access, eventsPluginSecret, returnTo, false, url.searchParams.get('plus_index'));
 }
 
 async function performGuestAction(cms: CmsClient, guest: CmsPage, event: CmsPage, action: string, request: Request): Promise<CmsPage> {
@@ -671,7 +671,7 @@ async function performGuestAction(cms: CmsClient, guest: CmsPage, event: CmsPage
   return guest;
 }
 
-async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, list: CmsPage, guest: CmsPage, jsonOnly: boolean, access: CheckinAccess, returnTo = '', autoPrint = false, scannedIndex: string | null = null): Promise<Response> {
+async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, list: CmsPage, guest: CmsPage, jsonOnly: boolean, access: CheckinAccess, eventsPluginSecret?: string, returnTo = '', autoPrint = false, scannedIndex: string | null = null): Promise<Response> {
   const cap = plusGuestsCap(guest);
   const plusGuests = Array.from({ length: cap }, (_, index) => ({
     index,
@@ -685,8 +685,10 @@ async function renderKioskGuest(cms: CmsClient, views: Fetcher, event: CmsPage, 
   // Badge previews are additive to check-in; an unavailable labels endpoint
   // must not prevent door staff from opening a guest record.
   // A badge for a hidden guest would print ***, so none is offered.
-  const labels = isHiddenGuest(guest) ? [] : await eventLabels(cms, event.id).catch(() => []);
-  const tokens = guestTokens(guest, list, event);
+  const [labels, code]: [CmsPage[], string] = isHiddenGuest(guest) ? [[], ''] : await Promise.all([
+    eventLabels(cms, event.id), badgeCode(cms, list.id, guest, eventsPluginSecret),
+  ]).catch(() => [[], '']);
+  const tokens = guestTokens(guest, list, event, code);
 
   return kioskView(views, guest.name, 'kiosk-guest', {
     eventId: event.id,
@@ -728,12 +730,12 @@ function eventRfidEnabled(event: CmsPage): boolean {
   return attr(event.lect, 'rfid').trim().toLowerCase() === 'yes';
 }
 
-async function renderBadge(cms: CmsClient, event: CmsPage, list: CmsPage, guest: CmsPage): Promise<Response> {
+async function renderBadge(cms: CmsClient, event: CmsPage, list: CmsPage, guest: CmsPage, eventsPluginSecret?: string): Promise<Response> {
   if (isHiddenGuest(guest)) return new Response('Badge not printed: the CMS hides this guest’s details.', { status: 403 });
   const labels = await eventLabels(cms, event.id);
   if (!labels.length) return new Response('No badge template configured for this event yet.', { status: 404 });
   const frame = labelFrame(labels[0]);
-  const svg = renderLabel(frame.svg, guestTokens(guest, list, event));
+  const svg = renderLabel(frame.svg, guestTokens(guest, list, event, await badgeCode(cms, list.id, guest, eventsPluginSecret)));
   return new Response(svg, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
 }
 

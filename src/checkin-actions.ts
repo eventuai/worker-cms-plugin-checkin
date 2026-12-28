@@ -206,7 +206,7 @@ export async function createWalkInGuest(cms: CmsClient, listId: number, input: W
     page_id: listId,
     name: input.name,
     lect: {
-      _pointers: { mail_list: String(listId) },
+      _pointers: { mail_list: await cms.refOf(listId) },
       email: input.email ?? '',
       phone: input.phone ?? '',
       job_title: input.jobTitle ?? '',
