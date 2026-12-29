@@ -1,3 +1,4 @@
+import { signedCmsFetch } from '@lionrockjs/worker-cms-plugin';
 // ============================================================
 // Check-in plugin's CMS bridge.
 //
@@ -79,7 +80,7 @@ export class CmsClient extends PageRefClient {
     super({
       cmsUrl: env.CMS_URL, pluginSecret: env.PLUGIN_SECRET, pluginId: PLUGIN_ID,
       // Every call carries the plugin secret, so a redirect is never followed.
-      fetcher: (input, init) => globalThis.fetch(input, {
+      fetcher: (input, init) => signedCmsFetch(env.PLUGIN_SECRET, input, {
         ...init, redirect: 'manual', headers: { ...init?.headers as Record<string, string>, ...actingHeaders },
       }),
     });
@@ -108,11 +109,10 @@ export class CmsClient extends PageRefClient {
     if (opts.offset != null) params.set('offset', String(opts.offset));
 
     const path = `/pages?${params.toString()}`;
-    const response = await globalThis.fetch(`${this.cmsUrl}/__cms${path}`, {
+    const response = await signedCmsFetch(this.pluginSecret, `${this.cmsUrl}/__cms${path}`, {
       method: 'GET',
       redirect: 'manual',
       headers: {
-        'x-plugin-secret': this.pluginSecret,
         'x-plugin-id': PLUGIN_ID,
         ...this.actingHeaders,
       },
@@ -127,14 +127,14 @@ export class CmsClient extends PageRefClient {
     opts: { parentId?: number; limit?: number; offset?: number } = {},
   ): Promise<{ pages: Array<CmsPage & { isPublished?: boolean }>; total: number }> {
     const params = new URLSearchParams({ page_type: pageType, include_live_status: '1' });
-    if (opts.parentId != null) params.set('page_id', String(opts.parentId));
+    if (opts.parentId != null) params.set('parent_id', String(opts.parentId));
     if (opts.limit != null) params.set('limit', String(opts.limit));
     if (opts.offset != null) params.set('offset', String(opts.offset));
     const path = `/pages?${params.toString()}`;
-    const response = await globalThis.fetch(`${this.cmsUrl}/__cms${path}`, {
+    const response = await signedCmsFetch(this.pluginSecret, `${this.cmsUrl}/__cms${path}`, {
       method: 'GET',
       redirect: 'manual',
-      headers: { 'x-plugin-secret': this.pluginSecret, 'x-plugin-id': PLUGIN_ID, ...this.actingHeaders },
+      headers: { 'x-plugin-id': PLUGIN_ID, ...this.actingHeaders },
     });
     if (!response.ok) throw new CmsApiError(response.status, await cmsErrorCode(response), 'GET', path);
     return response.json() as Promise<{ pages: Array<CmsPage & { isPublished?: boolean }>; total: number }>;

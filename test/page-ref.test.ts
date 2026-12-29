@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import worker from '../src/index';
+import worker from './signed-worker';
 import { signPayload } from '../src/crypto';
 import { compactCheckinCode, resolveCheckinCode } from '../src/qr-links';
 import { cmsDouble, FORMS, page, uuidOf } from './cms-double';

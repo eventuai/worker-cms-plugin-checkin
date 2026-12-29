@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import worker from '../src/index';
+import worker from './signed-worker';
 import { renderView } from '../src/templates/liquid';
 import { signPayload } from '../src/crypto';
 import { chineseSearchText } from '../src/chinese';

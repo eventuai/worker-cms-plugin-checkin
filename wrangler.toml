@@ -37,3 +37,10 @@ CMS_URL = "https://cms.eventuai.com"
 [[kv_namespaces]]
 binding = "TENANTS"
 id = "4df7d81ddafc4b6394a7164d9cfa4c63"
+[[durable_objects.bindings]]
+name = "CMS_REPLAY"
+class_name = "CmsReplay"
+
+[[migrations]]
+tag = "cms-replay-v1"
+new_sqlite_classes = ["CmsReplay"]

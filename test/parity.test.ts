@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import worker from '../src/index';
+import worker from './signed-worker';
 import { CmsClient, computeGuestListSummary, listAllPages, type CmsPage } from '../src/cms';
 import { formatMainMessage, formatPlusMessage, formatSessionMessage, saveRfid, RfidConflictError } from '../src/checkin-actions';
 import { signPayload } from '../src/crypto';

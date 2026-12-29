@@ -44,7 +44,7 @@ export default {
       return handleTenantRevoke(request, baseEnv);
     }
 
-    // Host admin calls resolve their tenant (x-cms-tenant + x-plugin-secret
+    // Host admin calls resolve their tenant (x-cms-tenant + x-cms-signature
     // verified against the same registry row); handlers below then run with a
     // tenant-scoped env, so every CmsClient is bound to the calling CMS only.
     let env = baseEnv;
@@ -136,3 +136,5 @@ function wantsJson(url: URL): boolean {
   const format = url.searchParams.get('format')?.trim().toLowerCase();
   return format === 'json' || (url.searchParams.has('json') && json !== '0' && json !== 'false');
 }
+
+export { CmsReplay } from '@lionrockjs/worker-cms-plugin';
