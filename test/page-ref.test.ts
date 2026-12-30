@@ -12,7 +12,7 @@ const VIEWS = { fetch: async (input: RequestInfo | URL) => {
   const { pathname } = new URL(input instanceof Request ? input.url : input);
   return readFile(fileURLToPath(new URL(`../views${pathname}`, import.meta.url).href), 'utf8').then((body) => new Response(body), () => new Response('', { status: 404 }));
 } } as unknown as Fetcher;
-const env = { VIEWS, CMS_URL: 'https://cms.test', PLUGIN_SECRET: 'shared', EVENTS_PLUGIN_SECRET: KEY };
+const env = { SERVICE_TOKEN_CHECKIN: 'c'.repeat(43), VIEWS, CMS_URL: 'https://cms.test', PLUGIN_SECRET: 'shared', EVENTS_PLUGIN_SECRET: KEY };
 const plugin = worker as { fetch(request: Request, env: unknown): Promise<Response> };
 
 const admin = (path: string, form?: Record<string, string>) => plugin.fetch(new Request(`https://checkin.test/__plugin/admin/${path}`, {
@@ -120,4 +120,18 @@ it('treats a uuid as unknown on a CMS that does not know uuids', async () => {
   const path = `/checkin/${text.replace('.', '/')}/${await signPayload(KEY, text)}`;
   expect((await plugin.fetch(new Request(`https://checkin.test${path}`), env)).status).toBe(404);
   expect((await json(`kiosk/${uuidOf(7)}/scan`)).message).toBe('Event not found.');
+});
+
+it('requires a scoped grant after validating a QR code and never sends it on public reads', async () => {
+  const cms = setup(String);
+  const path = '/checkin/12/34/' + await signPayload(KEY, '12.34');
+  const submit = () => new Request('https://checkin.test' + path, { method: 'POST' });
+  expect((await plugin.fetch(submit(), { ...env, SERVICE_TOKEN_CHECKIN: '' })).status).toBe(503);
+  expect(cms.writes).toHaveLength(0);
+  expect((await plugin.fetch(submit(), env)).status).toBe(200);
+  expect(cms.writes).toHaveLength(1);
+  for (const [, init] of vi.mocked(fetch).mock.calls) {
+    expect(new Headers(init?.headers).get('x-cms-service-token')).toBe(
+      init?.method === 'PUT' || init?.method === 'PATCH' ? env.SERVICE_TOKEN_CHECKIN : null);
+  }
 });

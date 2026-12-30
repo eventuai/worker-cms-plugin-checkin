@@ -73,12 +73,14 @@ export class CmsClient extends PageRefClient {
    * shows real guest details, and lets a search match fields labelled as PII, only
    * when it names one who may see them. `partialNames` asks for names like
    * `J*** Ex***e`, for pages anyone with the link can open. */
-  constructor(env: CmsClientEnv, actingToken?: string | null, partialNames = false) {
+  constructor(env: CmsClientEnv, actingToken?: string | null, partialNames = false, serviceToken?: string) {
     const actingHeaders: Record<string, string> = {
       ...(actingToken ? { 'x-acting-user-token': actingToken } : {}),
       ...(partialNames ? { 'x-mask-style': 'partial' } : {}),
     };
+    if (actingToken && serviceToken) throw new TypeError('acting_context_conflict');
     super({
+      serviceToken,
       cmsUrl: env.CMS_URL, pluginSecret: env.PLUGIN_SECRET, pluginId: PLUGIN_ID,
       // Every call carries the plugin secret, so a redirect is never followed.
       fetcher: (input, init) => signedCmsFetch(env.PLUGIN_SECRET, input, {

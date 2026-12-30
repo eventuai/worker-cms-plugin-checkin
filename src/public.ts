@@ -27,6 +27,7 @@ export interface PublicEnv extends CmsClientEnv {
    *  its already-minted guest QR links. Multi-tenant installs set it per
    *  tenant via the TENANTS record's `vars.EVENTS_PLUGIN_SECRET` instead. */
   EVENTS_PLUGIN_SECRET?: string;
+  SERVICE_TOKEN_CHECKIN?: string;
   /** Multi-tenant registry: `tenant:<cms origin>` → TenantConfig JSON. */
   TENANTS?: KVNamespace;
   VIEWS: Fetcher;
@@ -45,17 +46,23 @@ export async function handlePublicCheckin(request: Request, env: PublicEnv, url:
   const ref = url.searchParams.get('t') ?? '';
   const tenant = ref ? await tenantByRef(env, ref) : await soleTenant(env);
   if (!tenant) return new Response('not found', { status: 404 });
-  return handleDirectCheckin(request, tenantClientEnv(env, tenant), segments.slice(1));
+  const token = tenant.vars.SERVICE_TOKEN_CHECKIN ?? (tenant.legacy ? env.SERVICE_TOKEN_CHECKIN : undefined);
+  return handleDirectCheckin(request, tenantClientEnv(env, tenant), segments.slice(1), token);
 }
 
 // ── Direct QR check-in ─────────────────────────────────────────────────────
 
-async function handleDirectCheckin(request: Request, env: PublicEnv, segments: string[]): Promise<Response> {
+async function handleDirectCheckin(request: Request, env: PublicEnv, segments: string[], token: unknown): Promise<Response> {
   const link = await resolveCheckinLink(segments, env.EVENTS_PLUGIN_SECRET);
   if (!link) return notFound();
 
   // No one is signed in here, so the guest's name is only shown in part.
   const cms = new CmsClient(env, null, true);
+  const write = async (guest: CmsPage, message: string) => {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(token)) return null;
+    // Keep the grant off the public reads. Only a verified link can reach this write.
+    return recordCheckin(new CmsClient(env, null, true, token), guest, message).catch(() => null);
+  };
   let list: CmsPage;
   let guest: CmsPage;
   try {
@@ -68,7 +75,9 @@ async function handleDirectCheckin(request: Request, env: PublicEnv, segments: s
 
   if (link.kind === 'main') {
     if (request.method === 'POST' && mainCheckinCount(guest) < maxMainCheckins(guest)) {
-      guest = await recordCheckin(cms, guest, formatMainMessage('qr'));
+      const updated = await write(guest, formatMainMessage('qr'));
+      if (!updated) return new Response('Check-in unavailable', { status: 503 });
+      guest = updated;
     }
     return html(await renderLiquid(env.VIEWS, '/templates/checkin-confirm.liquid', {
       guestName: guest.name,
@@ -81,7 +90,9 @@ async function handleDirectCheckin(request: Request, env: PublicEnv, segments: s
   const cap = plusGuestsCap(guest);
   if (link.index >= cap) return html(renderMessage('This code is not valid for this guest.'));
   if (request.method === 'POST' && plusCheckinCount(guest, link.index) === 0) {
-    guest = await recordCheckin(cms, guest, formatPlusMessage(link.index, 'qr'));
+    const updated = await write(guest, formatPlusMessage(link.index, 'qr'));
+    if (!updated) return new Response('Check-in unavailable', { status: 503 });
+    guest = updated;
   }
   return html(await renderLiquid(env.VIEWS, '/templates/checkin-confirm.liquid', {
     guestName: guest.name,

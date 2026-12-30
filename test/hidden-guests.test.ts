@@ -14,7 +14,7 @@ const VIEWS = { fetch: async (input: RequestInfo | URL) => {
   if (pathname === '/snippets/color-tag-picker.liquid') return new Response('');
   return readFile(fileURLToPath(new URL(`../views${pathname}`, import.meta.url).href), 'utf8').then((body) => new Response(body), () => new Response('', { status: 404 }));
 } } as unknown as Fetcher;
-const env = { VIEWS, CMS_URL: 'https://cms.test', PLUGIN_SECRET: 'shared-secret', EVENTS_PLUGIN_SECRET: 'events-secret' };
+const env = { SERVICE_TOKEN_CHECKIN: 'c'.repeat(43), VIEWS, CMS_URL: 'https://cms.test', PLUGIN_SECRET: 'shared-secret', EVENTS_PLUGIN_SECRET: 'events-secret' };
 const plugin = worker as { fetch(request: Request, env: unknown): Promise<Response> };
 const NOTICE = 'badges cannot be printed';
 
@@ -36,6 +36,7 @@ function stub(name: string): void {
     const path = url.pathname.replace('/__cms', '');
     const body = init.body ? JSON.parse(String(init.body)) : null;
     calls.push({ method: init.method ?? 'GET', path, headers: new Headers(init.headers), body });
+    if (path === '/protocol') return Response.json({ version: 1, security: { version: 1, capabilities: ['scoped-service-identity'] } });
     const id = Number(path.split('/')[2]);
     if (id) {
       const page = pages.find((candidate) => candidate.id === id);
